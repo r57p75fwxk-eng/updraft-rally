@@ -12,3 +12,6 @@ A family plane game for the TV: fly through hoops, dodge storm clouds, trees, ra
 - `index.html`: the whole game. Without `?join=` it's the TV screen; with `?join=CODE` it's the phone controller.
 - `peerjs.min.js`: PeerJS 1.5.4 (MIT), the phone-to-TV peer-to-peer link.
 - `qrcode.js`: qrcode-generator 1.4.4 (MIT), draws the join QR code.
+
+## Sim Look concept
+`concept.html` is a separate test of a realistic flight-sim style (Three.js 0.170, MIT, vendored in `lib/`): physical sky, mountain valley terrain, lake, forests, clouds and a 3D prop plane with a chase camera. One pilot, keyboard or phone.

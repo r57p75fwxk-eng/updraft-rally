@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Updraft Rally: Sim Look</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, realistic flight-sim concept; quiet glass-cockpit HUD
+   IDEA: golden-hour flight over a mountain valley, chase camera behind a light prop plane
+   PICTURE: full-screen 3D scene (Three.js): physical sky, fogged terrain, lake, forests, clouds
+   COLOUR and TYPE: natural sky and terrain; HUD in white on smoked glass; Inter
+   LAYOUT: canvas full bleed; HUD top-left, score top-right, join code bottom-right */
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b1220;color:#fff;font:15px/1.4 Inter,system-ui,sans-serif;overflow:hidden}
+canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+.glass{position:fixed;background:rgba(8,14,26,.45);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:12px 16px}
+#inst{top:16px;left:16px;display:grid;grid-template-columns:auto auto;gap:2px 18px;font-variant-numeric:tabular-nums}
+#inst b{font-size:clamp(18px,2vw,28px);font-weight:700}#inst span{font-size:12px;opacity:.7;align-self:end;padding-bottom:4px}
+#score{top:16px;right:16px;text-align:right}#score b{font-size:clamp(22px,2.6vw,36px)}
+#join{right:16px;bottom:16px;display:flex;gap:12px;align-items:center;max-width:360px}
+#qr{width:96px;height:96px;background:#fff;border-radius:8px;padding:4px;flex:none}#qr svg{width:100%;height:100%}
+#code{font-size:26px;font-weight:700;letter-spacing:.14em;color:#ffd166}
+#tag{left:16px;bottom:16px;font-size:13px}#tag a{color:#ffd166}
+#msg{position:fixed;left:50%;top:30%;transform:translateX(-50%);font-size:clamp(24px,4vw,52px);font-weight:700;text-shadow:0 4px 18px rgba(0,0,0,.5);opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:rgba(5,10,20,.35)}
+#start .glass{position:static;max-width:520px;text-align:center;padding:26px}
+#start h1{margin:0 0 6px;font-size:34px}
+button{font:inherit;font-weight:700;font-size:17px;border:0;border-radius:12px;min-height:46px;padding:0 22px;background:#ffd166;color:#2b1d00;cursor:pointer;margin:6px}
+button.ghost{background:rgba(255,255,255,.14);color:#fff}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.hide{display:none!important}
+.small{font-size:13px;opacity:.8}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+</head>
+<body>
+<div id="inst" class="glass"><b id="spd">0</b><span>KTS</span><b id="alt">0</b><span>FT</span><b id="hdg">000</b><span>HDG</span></div>
+<div id="score" class="glass"><div class="small">Score</div><b id="pts">0</b><div class="small" id="hoops">0 hoops</div></div>
+<div id="join" class="glass"><div id="qr"></div><div><div class="small">Phone pilot: scan, or type</div><div id="code">····</div><div class="small" id="jtxt">Connecting…</div></div></div>
+<div id="tag" class="glass">Concept preview of a realistic look · <a href="./">Back to the classic game</a></div>
+<div id="msg"></div>
+<div id="start"><div class="glass"><h1>Updraft Rally: Sim Look</h1>
+  <p>A concept of a realistic flight-sim style: golden-hour sky, mountains, lakes, forests and a detailed prop plane. Fly through the gold hoops and stay above the terrain.</p>
+  <p class="small">Steer with the arrow keys or W A S D, or scan the code with a phone. One pilot in this concept.</p>
+  <button id="go">Start flying</button><button class="ghost" id="fs">Full screen</button></div></div>
+
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { Sky } from './lib/Sky.js';
+{
+const $ = id => document.getElementById(id);
+/* ---------- renderer, scene, camera ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(1.5, devicePixelRatio || 1));
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.75;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(62, 1, 1, 9000);
+function resize(){ renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+const ro = new ResizeObserver(resize); ro.observe(document.body); resize();
+
+/* ---------- sky, sun, fog ---------- */
+const sky = new Sky(); sky.scale.setScalar(10000); scene.add(sky);
+const su = sky.material.uniforms; su.turbidity.value = 6; su.rayleigh.value = 1.6; su.mieCoefficient.value = 0.006; su.mieDirectionalG.value = 0.86;
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(82), THREE.MathUtils.degToRad(200));
+su.sunPosition.value.copy(sunDir);
+scene.fog = new THREE.FogExp2(0xc9a88a, 0.00028);
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x5a6a42, 1.3));
+const sun = new THREE.DirectionalLight(0xffd2a1, 3.2); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left:-120, right:120, top:120, bottom:-120, near:10, far:1200 }); sun.shadow.bias = -0.0004;
+scene.add(sun, sun.target);
+
+/* ---------- terrain (value-noise fBm, recycled chunks) ---------- */
+function hash(x, y){ let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
+function vnoise(x, y){ const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf*xf*(3-2*xf), v = yf*yf*(3-2*yf);
+  const a = hash(xi,yi), b = hash(xi+1,yi), c = hash(xi,yi+1), d = hash(xi+1,yi+1); return a + (b-a)*u + (c-a)*v + (a-b-c+d)*u*v; }
+function fbm(x, y){ let s = 0, a = 1, f = 1, n = 0; for (let i = 0; i < 5; i++) { s += a*vnoise(x*f, y*f); n += a; a *= .5; f *= 2.03; } return s/n; }
+const pathX = z => 420*Math.sin(z/1700) + 160*Math.sin(z/610);
+function height(x, z){
+  const d = Math.abs(x - pathX(z)), valley = THREE.MathUtils.smoothstep(d, 120, 900);
+  const n = fbm(x/900, z/900), ridge = 1 - Math.abs(fbm(x/520 + 7, z/520) * 2 - 1);
+  return -12 + 70*n + valley*(260*n*n + 220*ridge*ridge*n);
+}
+const CW = 4200, CD = 2400, SX = 140, SZ = 80;
+const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0, flatShading: false });
+const cGrass = new THREE.Color(0x6f8f3e), cForest = new THREE.Color(0x2f4d23), cRock = new THREE.Color(0x7d7468), cSnow = new THREE.Color(0xf2f0ea), cSand = new THREE.Color(0xc2b28a), tmp = new THREE.Color();
+const treeGeo = new THREE.ConeGeometry(5, 18, 6); treeGeo.translate(0, 9, 0);
+const treeMat = new THREE.MeshStandardMaterial({ color: 0x3f6b2c, roughness: 1, flatShading: true });
+const chunks = [];
+function buildChunk(ch, z0){
+  ch.z0 = z0; const pos = ch.geo.attributes.position, col = ch.geo.attributes.color, cx0 = pathX(z0 - CD/2);
+  ch.mesh.position.set(cx0, 0, z0 - CD/2); ch.cx = cx0;
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i), lz = pos.getZ(i), wx = lx + cx0, wz = lz + z0 - CD/2, h = height(wx, wz); pos.setY(i, h);
+    const r = fbm(wx/60, wz/60);
+    if (h < 6) tmp.copy(cSand); else if (h < 70 + r*40) tmp.copy(cGrass).lerp(cForest, r*.7); else if (h < 160 + r*50) tmp.copy(cForest).lerp(cRock, THREE.MathUtils.smoothstep(h, 110, 200)); else if (h < 250 + r*40) tmp.copy(cRock); else tmp.copy(cSnow);
+    tmp.offsetHSL(0, 0, (r - .5)*.08); col.setXYZ(i, tmp.r, tmp.g, tmp.b);
+  }
+  pos.needsUpdate = true; col.needsUpdate = true; ch.geo.computeVertexNormals(); ch.geo.computeBoundingSphere();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); let n = 0;
+  for (let i = 0; i < 2600 && n < ch.trees.count; i++) {
+    const wx = cx0 + (hash(i, z0|0) - .5)*CW*.8, wz = z0 - hash(z0|0, i)*CD, h = height(wx, wz);
+    if (h < 10 || h > 150 || fbm(wx/300, wz/300) < .45) continue;
+    const s = .7 + hash(i*7, z0|0)*.9; sc.set(s, s*(.8 + hash(i, 3)*.6), s); m.compose(new THREE.Vector3(wx, h - 1, wz), q, sc); ch.trees.setMatrixAt(n++, m);
+  }
+  ch.trees.count = n; ch.trees.instanceMatrix.needsUpdate = true; ch.trees.computeBoundingSphere();
+}
+for (let i = 0; i < 3; i++) {
+  const geo = new THREE.PlaneGeometry(CW, CD, SX, SZ); geo.rotateX(-Math.PI/2);
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count*3), 3));
+  const mesh = new THREE.Mesh(geo, groundMat); mesh.receiveShadow = true; scene.add(mesh);
+  const trees = new THREE.InstancedMesh(treeGeo, treeMat, 1400); trees.castShadow = false; trees.receiveShadow = true; scene.add(trees);
+  const ch = { geo, mesh, trees }; chunks.push(ch); trees.count = 1400; buildChunk(ch, 400 - i*CD);
+}
+const water = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x2b5876, roughness: .12, metalness: .25, transparent: true, opacity: .92 }));
+water.rotation.x = -Math.PI/2; water.position.y = 2; water.receiveShadow = true; scene.add(water);
+
+/* ---------- clouds (soft billboards) ---------- */
+const cc = document.createElement('canvas'); cc.width = cc.height = 256; const g2 = cc.getContext('2d');
+for (let i = 0; i < 26; i++) { const x = 60 + Math.random()*136, y = 90 + Math.random()*70, r = 30 + Math.random()*50, gr = g2.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0,'rgba(255,255,255,.55)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g2.fillStyle = gr; g2.fillRect(0, 0, 256, 256); }
+const cloudTex = new THREE.CanvasTexture(cc); cloudTex.colorSpace = THREE.SRGBColorSpace;
+const clouds = [];
+for (let i = 0; i < 70; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, color: 0xfff1e6, transparent: true, depthWrite: false, opacity: .7, fog: false })); const s = 220 + Math.random()*300; sp.scale.set(s*1.8, s, 1); sp.position.set((Math.random() - .5)*4000, 560 + Math.random()*350, -Math.random()*7000); scene.add(sp); clouds.push(sp); }
+
+/* ---------- the plane (built from primitives) ---------- */
+const paint = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: .35, metalness: .2 });
+const trim = new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: .4, metalness: .2 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: .6, metalness: .3 });
+const glass = new THREE.MeshPhysicalMaterial({ color: 0x223344, roughness: .05, metalness: 0, transmission: .2, transparent: true, opacity: .75, clearcoat: 1 });
+const plane = new THREE.Group(), body = new THREE.Group(); plane.add(body);
+const fusPts = [[0,-5.2],[.35,-5],[.7,-4.2],[.78,-2.5],[.74,-.5],[.62,1.5],[.4,3.4],[.18,4.6],[0,4.8]].map(([r,y]) => new THREE.Vector2(r, y));
+const fus = new THREE.Mesh(new THREE.LatheGeometry(fusPts, 28), paint); fus.rotation.x = -Math.PI/2; body.add(fus);
+const stripe = new THREE.Mesh(new THREE.CylinderGeometry(.79, .76, 5, 28, 1, true), trim); stripe.rotation.x = Math.PI/2; stripe.position.z = -1; stripe.scale.set(1.01, 1, 1.01); body.add(stripe);
+const canopy = new THREE.Mesh(new THREE.SphereGeometry(.62, 24, 12, 0, Math.PI*2, 0, Math.PI/2), glass); canopy.scale.set(1, .9, 2.1); canopy.position.set(0, .45, -1.1); body.add(canopy);
+function wingGeo(span, root, tip, thick, sweep){ const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0, root); sh.lineTo(span, sweep + tip); sh.lineTo(span, sweep); sh.closePath(); const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick*.4, bevelSize: thick*.4, bevelSegments: 2 }); g.translate(0, 0, -thick/2); g.rotateX(Math.PI/2); return g; }
+const wG = wingGeo(5.6, 1.9, 1.1, .16, .45), hG = wingGeo(2, 1.1, .6, .08, .35), fG = wingGeo(1.9, 1.5, .7, .1, .7); fG.rotateZ(Math.PI/2);
+for (const sd of [-1, 1]) {
+  const w = new THREE.Mesh(wG, paint); w.position.set(sd*.55, -.3, -2.4); w.scale.x = sd; w.rotation.z = sd*.07; body.add(w);
+  const tipM = new THREE.Mesh(new THREE.BoxGeometry(.5, .2, 1.15), trim); tipM.position.set(sd*5.95, .1, -1.35); tipM.rotation.z = sd*.07; body.add(tipM);
+  const light = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 8), new THREE.MeshBasicMaterial({ color: sd < 0 ? 0xff3030 : 0x30ff70 })); light.position.set(sd*6.25, .14, -1.3); body.add(light);
+  const hs = new THREE.Mesh(hG, paint); hs.position.set(sd*.12, .12, 3.4); hs.scale.x = sd; body.add(hs);
+}
+const fin = new THREE.Mesh(fG, trim); fin.position.set(0, .35, 3.1); body.add(fin);
+const spinner = new THREE.Mesh(new THREE.ConeGeometry(.32, .7, 20), trim); spinner.rotation.x = -Math.PI/2; spinner.position.z = -5.45; body.add(spinner);
+const prop = new THREE.Group(); prop.position.z = -5.3; body.add(prop);
+for (let i = 0; i < 2; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(.18, 3.6, .06), dark); bl.rotation.z = i*Math.PI/2; prop.add(bl); }
+const disc = new THREE.Mesh(new THREE.CircleGeometry(1.85, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .08, depthWrite: false })); disc.position.z = -5.25; body.add(disc);
+const gear = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .16, 12), dark); gear.rotation.z = Math.PI/2; gear.position.set(0, -.95, -3.2); body.add(gear);
+body.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+scene.add(plane);
+
+/* ---------- hoops ---------- */
+const hoopGeo = new THREE.TorusGeometry(16, 1.3, 14, 48), hoopMat = new THREE.MeshStandardMaterial({ color: 0xffc23d, emissive: 0xff9a00, emissiveIntensity: .6, roughness: .3, metalness: .6 });
+const hoops = []; let nextHoopZ = -500;
+function spawnHoop(){ const x = pathX(nextHoopZ) + (Math.random() - .5)*240, y = Math.max(height(x, nextHoopZ), 2) + 45 + Math.random()*90; const m = new THREE.Mesh(hoopGeo, hoopMat.clone()); m.position.set(x, y, nextHoopZ); m.castShadow = true; scene.add(m); hoops.push(m); nextHoopZ -= 420 + Math.random()*120; }
+
+/* ---------- input: keyboard + phone ---------- */
+const keys = new Set(); addEventListener('keydown', e => { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); }); addEventListener('keyup', e => keys.delete(e.code));
+const phone = { x: 0, y: 0, last: 0 };
+let peer = null, code = '';
+function startPeer(){
+  if (!window.Peer) { $('jtxt').textContent = 'Phone link unavailable.'; return; }
+  code = Array.from({length:4}, () => 'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random()*23)]).join('');
+  peer = new Peer('updraft-rally-v1-' + code);
+  peer.on('open', () => { const url = new URL('./', location.href).href + '?join=' + code; $('code').textContent = code; $('jtxt').textContent = 'One phone pilot in this concept.'; try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 1, scalable: true }); } catch(e) {} });
+  peer.on('error', e => { if (e.type === 'unavailable-id') { peer.destroy(); startPeer(); } else $('jtxt').textContent = 'Phone link: ' + e.type; });
+  peer.on('connection', c => c.on('data', m => { if (!m || typeof m !== 'object') return; if (m.t === 'hi') c.send({ t: 'you', color: '#c0392b', state: 'play', mode: 'free' }); if (m.t === 'tilt') { phone.x = Math.max(-1, Math.min(1, +m.x || 0)); phone.y = Math.max(-1, Math.min(1, +m.y || 0)); phone.last = performance.now(); phone.conn = c; } }));
+}
+startPeer();
+
+/* ---------- flight ---------- */
+const st = { x: pathX(0), y: 120, z: 0, vx: 0, vy: 0, speed: 62, bank: 0, pitch: 0, score: 0, hits: 0, streak: 0, flash: 0, running: false };
+let msgT = 0; function say(t, c){ $('msg').textContent = t; $('msg').style.color = c || '#fff'; $('msg').style.opacity = 1; clearTimeout(msgT); msgT = setTimeout(() => $('msg').style.opacity = 0, 1400); }
+let actx; function beep(f, d){ try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.type = 'triangle'; g.gain.setValueAtTime(.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + d); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + d); } catch(e) {} }
+$('go').onclick = () => { $('start').classList.add('hide'); st.running = true; beep(660, .2); };
+$('fs').onclick = () => { try { document.documentElement.requestFullscreen().catch(() => {}); } catch(e) {} };
+const camPos = new THREE.Vector3(st.x, st.y + 10, 40), look = new THREE.Vector3();
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(.05, (now - last)/1000); last = now;
+  let ix = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+  let iy = (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0);
+  if (now - phone.last < 500) { ix = phone.x; iy = phone.y; }
+  if (!st.running) { ix = Math.sin(now/2400)*.4; iy = Math.sin(now/3100)*.2; }
+  // lateral and vertical velocities follow input; plane always flies forward
+  st.vx += (ix*48 - st.vx)*Math.min(1, dt*1.6); st.vy += (iy*26 - st.vy)*Math.min(1, dt*1.8);
+  st.z -= st.speed*dt; st.x += st.vx*dt; st.y += st.vy*dt;
+  const off = st.x - pathX(st.z); if (Math.abs(off) > 900) st.x = pathX(st.z) + Math.sign(off)*900;
+  st.y = Math.min(st.y, 900);
+  const gh = Math.max(height(st.x, st.z), 2);
+  if (st.y < gh + 6) { st.y = gh + 30; st.vy = 22; st.flash = 1; if (st.running) { st.score = Math.max(0, st.score - 20); st.streak = 0; say('Terrain! −20', '#ff8a7a'); beep(110, .5); if (phone.conn && phone.conn.open) phone.conn.send({ t: 'crash', score: st.score }); } }
+  st.bank += (-st.vx/48*.9 - st.bank)*Math.min(1, dt*3); st.pitch += (st.vy/26*.25 - st.pitch)*Math.min(1, dt*3);
+  plane.position.set(st.x, st.y, st.z); plane.rotation.set(0, Math.atan2(-st.vx, st.speed)*.6, 0); body.rotation.set(st.pitch, 0, st.bank);
+  prop.rotation.z += dt*60;
+  // chase camera
+  const want = new THREE.Vector3(0, 5, 18).applyEuler(new THREE.Euler(0, plane.rotation.y, st.bank*.25)).add(plane.position);
+  camPos.lerp(want, Math.min(1, dt*3)); camera.position.copy(camPos);
+  look.set(st.x + st.vx*.4, st.y + 2 + st.vy*.2, st.z - 60); camera.lookAt(look); camera.rotateZ(st.bank*.15);
+  if (st.flash) { camera.position.y += (Math.random() - .5)*st.flash*2; st.flash = Math.max(0, st.flash - dt*2); }
+  // sun & shadows follow the plane
+  sun.position.copy(plane.position).addScaledVector(sunDir, 600); sun.target.position.copy(plane.position);
+  water.position.x = st.x; water.position.z = st.z;
+  // recycle terrain chunks behind the camera
+  for (const ch of chunks) if (ch.z0 - CD > st.z + 300) { const minZ = Math.min(...chunks.map(c => c.z0)); buildChunk(ch, minZ - CD); }
+  for (const c of clouds) if (c.position.z > st.z + 400) { c.position.z -= 7000; c.position.x = pathX(c.position.z) + (Math.random() - .5)*4000; }
+  // hoops
+  while (nextHoopZ > st.z - 3500) spawnHoop();
+  for (let i = hoops.length - 1; i >= 0; i--) {
+    const h = hoops[i];
+    h.rotation.y = Math.sin(now/900 + i)*.05;
+    if (!h.userData.done && st.z < h.position.z) {
+      h.userData.done = true;
+      if (st.running && Math.hypot(st.x - h.position.x, st.y - h.position.y) < 16) { st.streak++; st.hits++; const g = 10*Math.min(5, st.streak); st.score += g; say('+' + g + (st.streak > 1 ? '  ×' + Math.min(5, st.streak) : ''), '#ffd166'); beep(880, .2); h.material.emissive.setHex(0x40ff90); if (phone.conn && phone.conn.open) phone.conn.send({ t: 'hit', score: st.score, combo: st.streak }); }
+      else if (st.running) st.streak = 0;
+    }
+    if (h.position.z > st.z + 200) { scene.remove(h); h.material.dispose(); hoops.splice(i, 1); }
+  }
+  // HUD
+  $('spd').textContent = Math.round(Math.hypot(st.speed, st.vx, st.vy)*1.944);
+  $('alt').textContent = Math.round(st.y*3.281).toLocaleString();
+  $('hdg').textContent = String(Math.round((360 + THREE.MathUtils.radToDeg(Math.atan2(st.vx, st.speed)) ) % 360)).padStart(3, '0');
+  $('pts').textContent = st.score; $('hoops').textContent = st.hits + ' hoops' + (st.streak > 1 ? ' · streak ×' + Math.min(5, st.streak) : '');
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__sim = st;
+}
+</script>
+</body>
+</html>
