@@ -78,7 +78,7 @@ select option{color:#000}
 <div class="panel" id="lobby">
   <div>
     <h1>Updraft Rally<span style="display:block;font-size:.45em;color:#fff;margin-top:4px">Sim Look</span></h1>
-    <p>Fly through gold hoops. Dodge storm clouds, trees, radio towers and hills. Catch Keevan the Sillysquatch for a bonus. Every pilot steers by tilting a phone, or a phone taped to a balance board.</p>
+    <p>Fly through gold hoops. Dodge storm clouds, trees, radio towers and hills. Catch KeevQuatch, the dancing forest giant, for a bonus. Every pilot steers by tilting a phone, or a phone taped to a balance board.</p>
     <div class="list" id="plist"><div class="note">No pilots yet. Scan the code with a phone, or press an arrow key or W A S D to fly with the keyboard.</div></div>
     <div class="opts">
       <label class="note">Game mode<select id="mode"><option value="rally">Hoop Rally: 90 seconds, most points</option><option value="hunt">Hoop Hunt: race to 20 hoops</option><option value="survival">Survival: 3 lives, last one flying</option><option value="free">Free Fly: no timer, just practice</option></select></label>
@@ -109,7 +109,7 @@ select option{color:#000}
 <div class="panel hide" id="hsPanel">
   <div><h1>High scores</h1><p class="note" id="hsWhich"></p><div class="list" id="hsList2"></div>
     <div class="btns"><button id="hsBack">Back</button><button class="ghost" id="hsClear">Clear this list</button></div></div>
-  <div class="note"><p>Sim Look scores are saved in this browser on the TV laptop, separate from the Classic look, top 10 for each game mode and difficulty.</p><p>Hoop = 10 points × your streak (up to ×5). Storm cloud = −15. Tree, tower or hill = −20 and bounces you up. Keevan the Sillysquatch = +50.</p><p>In Survival, storms and crashes cost a life instead of points.</p></div>
+  <div class="note"><p>Sim Look scores are saved in this browser on the TV laptop, separate from the Classic look, top 10 for each game mode and difficulty.</p><p>Hoop = 10 points × your streak (up to ×5). Storm cloud = −15. Tree, tower or hill = −20 and bounces you up. KeevQuatch = +50.</p><p>In Survival, storms and crashes cost a life instead of points.</p></div>
 </div>
 <button class="endBtn hide" id="endBtn">End round</button>
 
@@ -391,7 +391,26 @@ function tvMain(){
   function passGround(o){
     for (const p of active()) if (p.y < groundTop(o, p.x) + .06) { if (loseLife(p)) { p.wob = 1.4; shake = 1.3; p.ty = Math.min(YR, groundTop(o, p.x) + .45); p.y = Math.max(p.y, groundTop(o, p.x) + .1); beep(80,.5,'square',.2); if (!p.out) pop(p, 'CRASH −1 ♥'); continue; } p.score = Math.max(0, p.score - 20); p.combo = 0; p.bumps++; p.wob = 1.4; shake = 1.3; p.ty = Math.min(YR, groundTop(o, p.x) + .45); p.y = Math.max(p.y, groundTop(o, p.x) + .1); pop(p, 'CRASH −20'); send(p, {t:'crash', score:p.score}); beep(80,.5,'square',.2); beep(60,.6,'sawtooth',.15); renderLobby(); }
   }
-  const SILLY = ['Keevan the Sillysquatch does the noodle dance for {n}!', 'Keevan the Sillysquatch high-fives {n}!', 'Keevan the Sillysquatch burps a rainbow at {n}!', 'Keevan the Sillysquatch wiggles his giant toes!', 'Keevan the Sillysquatch says: nice flying, {n}!', 'Keevan the Sillysquatch does a belly flop!'];
+  const SILLY = ['KeevQuatch busts out the Running Man for {n}!', 'KeevQuatch high-fives {n}!', 'KeevQuatch burps a rainbow at {n}!', 'KeevQuatch wiggles his giant toes!', 'KeevQuatch says: nice flying, {n}!', 'KeevQuatch does a belly flop!', 'KeevQuatch spins his beanie for {n}!'];
+  /* KeevQuatch's dance: 120 BPM, one original move every 2 bars (8 beats = 4 s), cycling through 5 moves */
+  const BPM = 120, MOVES = ['Running Man!', 'Beanie Spin!', 'Side Shuffle!', 'Hop-Clap!', 'Noodle Wave!'];
+  function dance(t){
+    const b = t*BPM/60, mv = Math.floor(b/8) % 5, ph = b % 1, bb = b % 8, on = Math.floor(b) % 2 ? 1 : -1, s = Math.sin(Math.PI*ph);
+    const d = { mv, name: MOVES[mv], bob: Math.abs(Math.sin(Math.PI*b))*.04, aL: .5, aR: .5, liftL: 0, liftR: 0, slideL: 0, slideR: 0, spin: 0, shift: 0, lean: 0, head: Math.sin(Math.PI*b)*.15 };
+    if (mv === 0) { if (on > 0) { d.liftR = s; d.slideL = s; } else { d.liftL = s; d.slideR = s; } d.aL = 1.2 + on*.5*s; d.aR = 1.2 - on*.5*s; d.lean = .08; } // knee up, other foot slides back, arms pump
+    else if (mv === 1) { const e = bb % 4/4; d.spin = (e < .5 ? 0 : (e - .5)*2)*Math.PI*2*(bb < 4 ? 1 : -1); d.aL = d.aR = 1.57 + Math.sin(Math.PI*b)*.2; d.bob *= 2; } // groove two beats, then a full spin with arms out
+    else if (mv === 2) { const w = Math.sin(Math.PI*b/2); d.shift = w*.35; d.aL = .9 + .5*w; d.aR = .9 - .5*w; d.liftL = Math.max(0, -Math.sin(Math.PI*b))*.4; d.liftR = Math.max(0, Math.sin(Math.PI*b))*.4; d.lean = w*.12; } // step-touch side to side
+    else if (mv === 3) { const hop = Math.floor(b) % 2 === 0; d.bob = hop ? s*.14 : s*.03; d.aL = d.aR = .12 + (1 - Math.abs(Math.cos(Math.PI*ph)))*.55; d.liftL = d.liftR = hop ? s*.3 : 0; } // hop, clap overhead on the beat
+    else { d.aL = 1 + Math.sin(2*Math.PI*ph)*.7; d.aR = 1 + Math.sin(2*Math.PI*ph - 1.6)*.7; d.lean = Math.sin(Math.PI*b)*.1; d.head = Math.sin(2*Math.PI*ph)*.25; } // wave rolls through the arms
+    return d;
+  }
+  let lastHalf = -1;
+  function beatSound(t, near){
+    const hb = Math.floor(t*BPM/30); if (hb === lastHalf) return; lastHalf = hb; if (!near) return;
+    beep(2600, .03, 'square', .025);
+    if (hb % 2 === 0) { beep(55, .18, 'sine', .35); beep([110, 110, 147, 131][Math.floor(hb/2) % 4], .2, 'sawtooth', .05); }
+    if (hb % 4 === 2) beep(190, .1, 'triangle', .18);
+  }
   let bannerT = 0;
   function banner(txt){ $('banner').textContent = txt; $('banner').classList.remove('hide'); $('banner').style.animation = 'none'; void $('banner').offsetWidth; $('banner').style.animation = ''; clearTimeout(bannerT); bannerT = setTimeout(() => $('banner').classList.add('hide'), 2200); }
   function passMoss(o){
@@ -484,7 +503,7 @@ function tvMain(){
   const stormM = M(0x6a6488, { roughness: 1, flatShading: true, emissive: 0x1a1630 }), boltM = new THREE.MeshBasicMaterial({ color: 0xffe14d });
   const sphG = new THREE.IcosahedronGeometry(1, 1);
   function shaggy(r, detail, amt, seed){ const g = new THREE.IcosahedronGeometry(r, detail), p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = 1 + amt*(hash(Math.round(v.x*40 + seed), Math.round(v.y*40 + v.z*17)) - .5); v.multiplyScalar(k); p.setXYZ(i, v.x, v.y, v.z); } g.computeVertexNormals(); return g; }
-  function labelSprite(txt){ const c = document.createElement('canvas'); c.width = 512; c.height = 128; const x = c.getContext('2d'); x.font = '800 84px "Baloo 2",sans-serif'; x.textAlign = 'center'; x.lineWidth = 12; x.strokeStyle = 'rgba(40,20,0,.7)'; x.strokeText(txt, 256, 96); x.fillStyle = '#ffe07a'; x.fillText(txt, 256, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, fog: false })); s.scale.set(4, 1, 1); return s; }
+  function labelSprite(txt){ const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const x = c.getContext('2d'); x.font = '800 84px "Baloo 2",sans-serif'; x.textAlign = 'center'; x.lineWidth = 12; x.strokeStyle = 'rgba(40,20,0,.7)'; x.strokeText(txt, 512, 96); x.fillStyle = '#ffe07a'; x.fillText(txt, 512, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, fog: false })); s.scale.set(4, 1, 1); return s; }
   function makeObj(o){
     const g = new THREE.Group(); g.userData.kind = o.k;
     if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
@@ -497,7 +516,7 @@ function tvMain(){
     scene.add(g); return g;
   }
   function makeKeevan(root){
-    // Keevan the Sillysquatch in 3D: original goofy giant, unit height 1 (scaled to size), feet at y = 0
+    // KeevQuatch in 3D: original dancing giant, unit height 1 (scaled to size), feet at y = 0
     const k = new THREE.Group(), fur = M(0x7a5236, { roughness: 1, flatShading: true }), dark = M(0x4d3220, { roughness: 1, flatShading: true }), skin = M(0xd2aa82, { roughness: .9 });
     const ud = root.userData;
     for (const sd of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .3, 8), dark); leg.position.set(sd*.12, .15, 0); k.add(leg); const foot = new THREE.Mesh(sphG, dark); foot.scale.set(.12, .05, .18); foot.position.set(sd*.13, .03, -.06); k.add(foot); ud['leg' + sd] = leg; ud['foot' + sd] = foot; }
@@ -517,7 +536,7 @@ function tvMain(){
     const band = new THREE.Mesh(new THREE.TorusGeometry(.13, .012, 8, 30), M(0xffd23f)); band.rotation.x = Math.PI/2; band.position.y = .07; head.add(band);
     const prop = new THREE.Group(); prop.position.y = .22; head.add(prop); const stem = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, .03), M(0xff5a4e)); stem.position.y = -.01; head.add(stem); stem.position.copy(prop.position).y -= .015;
     for (let i = 0; i < 2; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(.18, .006, .03), M(0xff5a4e)); bl.rotation.y = i*Math.PI/2; prop.add(bl); }
-    const lab = labelSprite('Keevan +50'); lab.position.y = 1.35; lab.scale.set(.8, .2, 1); k.add(lab);
+    const lab = labelSprite('KeevQuatch +50'); lab.position.y = 1.5; lab.scale.set(1.3, .16, 1); k.add(lab);
     Object.assign(ud, { k, arms, head, pupils, tongue, prop, lab });
     return k;
   }
@@ -551,18 +570,19 @@ function tvMain(){
         else if (o.k === 'tower') { g.scale.set(Math.max(3, hw*2.2), h/1.04, Math.max(3, hw*2.2)); g.userData.lt.visible = (t*1.5 + (o.seed || 0)) % 1 < .5; }
         else if (o.k === 'hill') g.scale.set(hw, h/1.1, hw);
         else if (o.k === 'moss') {
-          const u = g.userData, hop = Math.abs(Math.sin(t*4 + o.seed*5));
+          const u = g.userData, d = dance(t);
           g.scale.setScalar(h/1.1); g.scale.x = g.scale.z = Math.max(g.scale.x*.9, hw*2.2);
-          u.k.position.y = hop*.08; u.k.rotation.z = Math.sin(t*5 + o.seed)*.12; u.k.rotation.y = Math.sin(t*1.3)*.4;
-          u.arms.forEach((a, i) => { a.rotation.z = (i ? -1 : 1)*(.55 + Math.sin(t*9 + i*2)*.45); });
-          u.head.rotation.z = Math.sin(t*3)*.2; u.prop.rotation.y += dt*25; u.tongue.position.y = -.09 + Math.sin(t*8)*.01;
+          u.k.position.set(d.shift, d.bob, 0); u.k.rotation.set(0, d.spin, d.lean);
+          u.arms[0].rotation.z = d.aL; u.arms[1].rotation.z = -d.aR;
+          for (const [sd, lift, slide] of [[-1, d.liftL, d.slideL], [1, d.liftR, d.slideR]]) { const leg = u['leg' + sd], foot = u['foot' + sd]; leg.position.y = .15 + lift*.1; leg.position.z = -lift*.08 + slide*.1; foot.position.y = .03 + lift*.13; foot.position.z = -.06 - lift*.08 + slide*.12; }
+          u.head.rotation.z = d.head; u.prop.rotation.y += dt*25; u.tongue.position.y = -.09 + Math.sin(t*8)*.01;
           for (const [pu, ew, sd] of u.pupils) { const a = t*(sd < 0 ? 6 : -8), r = (sd < 0 ? .04 : .05)*.45; pu.position.set(ew.position.x + Math.cos(a)*r, ew.position.y + Math.sin(a)*r, ew.position.z - .03); }
-          u.foot1.position.y = .03 + Math.max(0, Math.sin(t*4))*.06;
           u.lab.visible = o.z > 0 && o.z < 70;
         }
       }
     }
     for (const [o, g] of meshes) if (!seen.has(o)) { scene.remove(g); g.traverse(m => { if (m.isMesh && m.material !== stormM && m.material !== boltM) m.material.dispose?.(); }); meshes.delete(o); }
+    beatSound(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
     // camera behind the group
     const ax = ps.length ? ps.reduce((a, p) => a + p.x, 0)/ps.length : Math.sin(t*.4)*.5, ay = ps.length ? ps.reduce((a, p) => a + p.y, 0)/ps.length : 0;
     const want = W3(ax*.5, ay*.5 + .55, rigZ + 30);
@@ -580,6 +600,7 @@ function tvMain(){
     cx.clearRect(0, 0, W, H);
     cx.textAlign = 'center';
     for (const p of ps) { const P = proj(p.x, p.y + .32, 0); if (P.behind) continue; cx.font = `700 ${Math.round(H*.026)}px "Baloo 2",sans-serif`; const w = cx.measureText(p.name).width + 18; cx.fillStyle = 'rgba(10,16,40,.6)'; cx.beginPath(); cx.roundRect(P.X - w/2, P.Y - H*.035, w, H*.04, H*.02); cx.fill(); cx.fillStyle = p.color; cx.fillText(p.name, P.X, P.Y - H*.005); }
+    for (const o of objs) if (o.k === 'moss' && o.z > 0 && o.z < 70) { const P = proj(o.x, o.top + .9, o.z); if (!P.behind) { cx.font = `800 ${Math.round(H*.03)}px "Baloo 2",sans-serif`; cx.lineWidth = 5; cx.strokeStyle = 'rgba(40,20,0,.7)'; cx.strokeText(dance(t).name, P.X, P.Y); cx.fillStyle = '#fff'; cx.fillText(dance(t).name, P.X, P.Y); } }
     for (const q of pops) { const P = proj(q.x, q.y, 0); if (P.behind) continue; cx.globalAlpha = Math.min(1, q.t*2); cx.font = `800 ${Math.round(H*.05)}px "Baloo 2",sans-serif`; cx.lineWidth = 6; cx.strokeStyle = 'rgba(10,16,40,.7)'; cx.strokeText(q.txt, P.X, P.Y); cx.fillStyle = q.color; cx.fillText(q.txt, P.X, P.Y); cx.globalAlpha = 1; }
   }
 
@@ -624,7 +645,7 @@ function phoneMain(){
     if (m.t === 'you') { $('dot').style.background = m.color; document.querySelector('.pad h1').style.color = m.color; }
     if (m.t === 'hit') { $('pscore').textContent = m.score; buzz(30); $('pstat').textContent = 'Streak ×' + Math.min(5, m.combo); }
     if (m.t === 'score') { $('pscore').textContent = m.score; if (!m.combo) $('pstat').textContent = 'Flying'; }
-    if (m.t === 'moss') { $('pscore').textContent = m.score; buzz([40,30,40,30,120]); $('pstat').textContent = String(m.line || 'Keevan bonus!').replace('{n}', 'you') + ' +50'; }
+    if (m.t === 'moss') { $('pscore').textContent = m.score; buzz([40,30,40,30,120]); $('pstat').textContent = String(m.line || 'KeevQuatch bonus!').replace('{n}', 'you') + ' +50'; }
     if (m.t === 'life') { buzz([200,60,200]); $('pstat').textContent = 'Ouch! ' + '♥'.repeat(Math.max(0, +m.lives||0)) + ' left'; }
     if (m.t === 'out') { buzz(600); $('pstat').textContent = 'You are out! Watch the TV.'; }
     if (m.t === 'watch') { $('pstat').textContent = 'Solo mode: watching this round.'; }

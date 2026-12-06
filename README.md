@@ -1,6 +1,6 @@
 # Updraft Rally
 
-A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch Keevan the Sillysquatch for a bonus. Modes: Hoop Rally, Hoop Hunt, Survival, Free Fly; Versus, Co-op or Solo; high scores saved on the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
+A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch KeevQuatch, the dancing forest giant, for a bonus. Modes: Hoop Rally, Hoop Hunt, Survival, Free Fly; Versus, Co-op or Solo; high scores saved on the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
 
 ## How to play
 1. On the laptop connected to the TV, open https://r57p75fwxk-eng.github.io/updraft-rally/ in Chrome (the launcher), pick Classic or Sim Look, then click **Full screen**.
@@ -15,4 +15,4 @@ A family plane game for the TV: fly through hoops, dodge storm clouds, trees, ra
 - `qrcode.js`: qrcode-generator 1.4.4 (MIT), draws the join QR code.
 
 ## Sim Look
-`sim.html` is the full game (all modes, multiplayer, high scores, 3D Keevan) in a realistic 3D style. `concept.html` was the first single-pilot test of a realistic flight-sim style (Three.js 0.170, MIT, vendored in `lib/`): physical sky, mountain valley terrain, lake, forests, clouds and a 3D prop plane with a chase camera. One pilot, keyboard or phone.
+`sim.html` is the full game (all modes, multiplayer, high scores, 3D KeevQuatch) in a realistic 3D style. `concept.html` was the first single-pilot test of a realistic flight-sim style (Three.js 0.170, MIT, vendored in `lib/`): physical sky, mountain valley terrain, lake, forests, clouds and a 3D prop plane with a chase camera. One pilot, keyboard or phone.
