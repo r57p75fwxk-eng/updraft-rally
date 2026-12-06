@@ -52,14 +52,15 @@ button{cursor:pointer;font-weight:700}
     <article class="card"><img src="assets/classic.png" alt="Classic look: cartoon prop planes flying toward gold hoops over green hills at sunset">
       <div><span class="tag">Up to 6 pilots · all modes · high scores</span><h2>Classic Game</h2><p>The full family game: hoops, storm clouds, trees and towers, and Keevan the Sillysquatch for bonus points.</p><a class="play" href="game.html" id="playClassic">Play Classic</a></div></article>
     <article class="card"><img src="assets/sim.png" alt="Sim Look concept: 3D prop plane over a forested mountain valley with snowy peaks">
-      <div><span class="tag">Concept · 1 pilot · needs a stronger laptop</span><h2>Sim Look</h2><p>A realistic 3D flight-sim style: mountain valley, lakes, forests and clouds, with a chase camera behind a detailed plane.</p><a class="play" href="concept.html">Play Sim Look</a></div></article>
+      <div><span class="tag">Up to 6 pilots · all modes · high scores · needs a stronger laptop</span><h2>Sim Look</h2><p>The same game in realistic 3D: a mountain valley with lakes, forests and clouds, giant pines and radio towers, and a 3D Keevan the Sillysquatch.</p><a class="play" href="sim.html" id="playSim">Play Sim Look</a></div></article>
   </section>
   <section class="lower">
-    <div class="box"><h3>Flight setup (Classic)</h3>
+    <div class="box"><h3>Flight setup</h3>
       <label>Game mode<select id="mode"><option value="rally">Hoop Rally: 90 seconds, most points</option><option value="hunt">Hoop Hunt: race to 20 hoops</option><option value="survival">Survival: 3 lives, last one flying</option><option value="free">Free Fly: no timer, just practice</option></select></label>
       <label>Players<select id="team"><option value="versus">Versus: everyone for themselves</option><option value="coop">Co-op: one team score</option><option value="solo">Solo: first pilot only</option></select></label>
       <label>Difficulty<select id="diff"><option value="easy">Easy: big hoops, slower (balance boards)</option><option value="normal" selected>Normal</option><option value="hard">Hard: small hoops, fast</option></select></label>
-      <p class="note">These choices carry into the Classic Game. You can still change them in its lobby.</p>
+      <p class="note">These choices carry into both looks. You can still change them in each lobby.</p>
+      <label>High scores for<select id="look"><option value="">Classic</option><option value="-sim">Sim Look</option></select></label>
     </div>
     <div class="box"><h3 id="hsTitle">High scores</h3><div id="hsList"></div><p class="note">Saved in this browser on this computer, top 10 for each mode and difficulty.</p></div>
   </section>
@@ -74,12 +75,13 @@ const fmtT = t => (t >= 60 ? Math.floor(t/60) + ':' + String(Math.floor(t%60)).p
 const fmt = (m, v) => m === 'hunt' ? fmtT(v) : m === 'survival' ? fmtT(v) + ' alive' : v + ' pts';
 function render(){
   const m = $('mode').value, d = $('diff').value;
-  $('hsTitle').textContent = 'High scores · ' + NAMES[m] + ' · ' + $('diff').selectedOptions[0].text.split(':')[0];
+  $('hsTitle').textContent = ($('look').value ? 'Sim Look' : 'Classic') + ' high scores · ' + NAMES[m] + ' · ' + $('diff').selectedOptions[0].text.split(':')[0];
   if (m === 'free') { $('hsList').innerHTML = '<p class="note">Free Fly has no scores.</p>'; return; }
-  let all = {}; try { all = JSON.parse(store.get('ur-highscores') || '{}'); } catch(e) {}
+  let all = {}; try { all = JSON.parse(store.get('ur-highscores' + $('look').value) || '{}'); } catch(e) {}
   const list = all[m + '-' + d] || [];
   $('hsList').innerHTML = list.length ? list.map((r, i) => `<div class="row">${i + 1}. ${esc(r.n)}<span>${esc(fmt(m, r.v))} · ${esc(r.d)}</span></div>`).join('') : '<p class="note">No scores yet. Fly a round of ' + NAMES[m] + ' to set one.</p>';
 }
+$('look').addEventListener('change', render);
 for (const id of ['mode', 'team', 'diff']) { const v = store.get('ur-tv-' + id); if (v) $(id).value = v; $(id).addEventListener('change', e => { store.set('ur-tv-' + id, e.target.value); render(); }); }
 render();
 }
