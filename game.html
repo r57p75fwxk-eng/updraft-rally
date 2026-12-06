@@ -389,24 +389,74 @@ function tvMain(){
     for (const p of active()) if (p.y < groundTop(o, p.x) + .06) { if (loseLife(p)) { p.wob = 1.4; shake = 1.3; p.ty = Math.min(YR, groundTop(o, p.x) + .45); p.y = Math.max(p.y, groundTop(o, p.x) + .1); beep(80,.5,'square',.2); if (!p.out) pop(p, 'CRASH −1 ♥'); continue; } p.score = Math.max(0, p.score - 20); p.combo = 0; p.bumps++; p.wob = 1.4; shake = 1.3; p.ty = Math.min(YR, groundTop(o, p.x) + .45); p.y = Math.max(p.y, groundTop(o, p.x) + .1); pop(p, 'CRASH −20'); send(p, {t:'crash', score:p.score}); beep(80,.5,'square',.2); beep(60,.6,'sawtooth',.15); renderLobby(); }
   }
   const SILLY = ['KeevQuatch busts out the Running Man for {n}!', 'KeevQuatch high-fives {n}!', 'KeevQuatch burps a rainbow at {n}!', 'KeevQuatch wiggles his giant toes!', 'KeevQuatch says: nice flying, {n}!', 'KeevQuatch does a belly flop!', 'KeevQuatch spins his beanie for {n}!'];
-  /* KeevQuatch's dance: 120 BPM, one original move every 2 bars (8 beats = 4 s), cycling through 5 moves */
-  const BPM = 120, MOVES = ['Running Man!', 'Beanie Spin!', 'Side Shuffle!', 'Hop-Clap!', 'Noodle Wave!'];
+  /* KeevQuatch's dances: all original moves, 92 BPM, a new style every 8 beats (about 5 s).
+     Arm angles are measured from straight up (0 = up, 1.57 = out to the side, 3 = down); f* swings an arm forward. */
+  const BPM = 92, MOVES = ['run', 'spin', 'sidestep', 'hopclap', 'noodle', 'shuffle', 'kpop', 'challenge', 'electro', 'lyrical'];
+  const ease = x => x < 0 ? 0 : x > 1 ? 1 : x*x*(3 - 2*x);
+  const KPOP = [ // sharp poses that snap on each beat: aL, aR, fL, fR, lean, head, shift, twist
+    [.45, .45, 0, 0, 0, 0, 0, 0], [1.57, .05, 0, 0, .08, .25, .1, .35], [1.4, 1.4, -1.3, -1.3, -.06, 0, 0, -.35], [2.5, 2.5, .5, .5, 0, -.2, -.12, 0],
+    [.05, 1.57, 0, 0, -.08, -.25, -.1, -.35], [.9, .9, -.9, -.9, .12, 0, 0, 0], [2.9, .3, 0, 0, .1, .15, .15, .5], [.25, .25, -.4, -.4, 0, 0, 0, 0]];
+  const CHAL = [ // an 8-count, short-video-challenge style (original): aL, aR, fL, fR, lean, shift, liftL, liftR
+    [2.8, .25, 0, 0, .1, .05, 0, 0], [2.3, 2.8, -.6, 0, -.12, -.05, 0, 0], [2.6, 2.6, .4, .4, .15, .16, 0, .3], [2.6, 2.6, .4, .4, -.15, -.16, .3, 0],
+    [.3, .3, -.3, -.3, 0, 0, 0, 0], [.3, .3, -.3, -.3, 0, 0, 0, 0], [1.6, 1.6, -1.2, -1.2, 0, 0, 0, 0], [.6, .6, 0, 0, 0, 0, .5, .5]];
   function dance(t){
-    const b = t*BPM/60, mv = Math.floor(b/8) % 5, ph = b % 1, bb = b % 8, on = Math.floor(b) % 2 ? 1 : -1, s = Math.sin(Math.PI*ph);
-    const d = { mv, name: MOVES[mv], bob: Math.abs(Math.sin(Math.PI*b))*.04, aL: .5, aR: .5, liftL: 0, liftR: 0, slideL: 0, slideR: 0, spin: 0, shift: 0, lean: 0, head: Math.sin(Math.PI*b)*.15 };
-    if (mv === 0) { if (on > 0) { d.liftR = s; d.slideL = s; } else { d.liftL = s; d.slideR = s; } d.aL = 1.2 + on*.5*s; d.aR = 1.2 - on*.5*s; d.lean = .08; } // knee up, other foot slides back, arms pump
-    else if (mv === 1) { const e = bb % 4/4; d.spin = (e < .5 ? 0 : (e - .5)*2)*Math.PI*2*(bb < 4 ? 1 : -1); d.aL = d.aR = 1.57 + Math.sin(Math.PI*b)*.2; d.bob *= 2; } // groove two beats, then a full spin with arms out
-    else if (mv === 2) { const w = Math.sin(Math.PI*b/2); d.shift = w*.35; d.aL = .9 + .5*w; d.aR = .9 - .5*w; d.liftL = Math.max(0, -Math.sin(Math.PI*b))*.4; d.liftR = Math.max(0, Math.sin(Math.PI*b))*.4; d.lean = w*.12; } // step-touch side to side
-    else if (mv === 3) { const hop = Math.floor(b) % 2 === 0; d.bob = hop ? s*.14 : s*.03; d.aL = d.aR = .12 + (1 - Math.abs(Math.cos(Math.PI*ph)))*.55; d.liftL = d.liftR = hop ? s*.3 : 0; } // hop, clap overhead on the beat
-    else { d.aL = 1 + Math.sin(2*Math.PI*ph)*.7; d.aR = 1 + Math.sin(2*Math.PI*ph - 1.6)*.7; d.lean = Math.sin(Math.PI*b)*.1; d.head = Math.sin(2*Math.PI*ph)*.25; } // wave rolls through the arms
+    const b = t*BPM/60, mv = Math.floor(b/8) % MOVES.length, ph = b % 1, bb = b % 8, beat = Math.floor(b), on = beat % 2 ? 1 : -1, s = Math.sin(Math.PI*ph);
+    const d = { mv, name: MOVES[mv], bob: Math.abs(Math.sin(Math.PI*b))*.04, aL: .5, aR: .5, fL: 0, fR: 0, liftL: 0, liftR: 0, slideL: 0, slideR: 0, twistL: 0, twistR: 0, twist: 0, spin: 0, shift: 0, lean: 0, head: Math.sin(Math.PI*b)*.15, headX: 0, profile: 0 };
+    const pose = (P, i, k) => { const A = P[(i + P.length - 1) % P.length], B = P[i % P.length], e = ease(ph/k); return A.map((v, j) => v + (B[j] - v)*e); };
+    switch (MOVES[mv]) {
+      case 'run': // Running Man, seen side-on: knee pops up, the other foot slides back, arms pump
+        d.profile = 1; if (on > 0) { d.liftR = s; d.slideL = s; } else { d.liftL = s; d.slideR = s; }
+        d.aL = d.aR = 2.7; d.fL = on*.9*s; d.fR = -on*.9*s; d.lean = .1; break;
+      case 'spin': { const e = bb % 4/4; d.spin = (e < .5 ? 0 : (e - .5)*2)*Math.PI*2*(bb < 4 ? 1 : -1); d.aL = d.aR = 1.57 + Math.sin(Math.PI*b)*.2; d.bob *= 2; break; }
+      case 'sidestep': { const w = Math.sin(Math.PI*b/2); d.shift = w*.35; d.aL = .9 + .5*w; d.aR = .9 - .5*w; d.liftL = Math.max(0, -Math.sin(Math.PI*b))*.4; d.liftR = Math.max(0, Math.sin(Math.PI*b))*.4; d.lean = w*.12; break; }
+      case 'hopclap': { const hop = beat % 2 === 0; d.bob = hop ? s*.14 : s*.03; d.aL = d.aR = .12 + (1 - Math.abs(Math.cos(Math.PI*ph)))*.55; d.liftL = d.liftR = hop ? s*.3 : 0; break; }
+      case 'noodle': d.aL = 1 + Math.sin(2*Math.PI*ph)*.7; d.aR = 1 + Math.sin(2*Math.PI*ph - 1.6)*.7; d.lean = Math.sin(Math.PI*b)*.1; d.head = Math.sin(2*Math.PI*ph)*.25; break;
+      case 'shuffle': { // fast heel-toe footwork on the half beats, arms sweeping big circles in front
+        const hb = Math.floor(b*2), hph = (b*2) % 1, k = Math.sin(Math.PI*hph);
+        d.twistL = hb % 2 ? .7 : -.7; d.twistR = -d.twistL; if (hb % 2) d.liftL = k*.35; else d.liftR = k*.35; d.slideL = hb % 4 < 2 ? k*.5 : 0; d.slideR = hb % 4 >= 2 ? k*.5 : 0;
+        d.bob = k*.03; d.shift = Math.sin(Math.PI*b/4)*.25; d.fL = Math.sin(Math.PI*b)*1.2; d.fR = Math.sin(Math.PI*b + Math.PI)*1.2; d.aL = 1.3 + .6*Math.cos(Math.PI*b); d.aR = 1.3 - .6*Math.cos(Math.PI*b); break; }
+      case 'kpop': { const p = pose(KPOP, beat % 8, .18); [d.aL, d.aR, d.fL, d.fR, d.lean, d.head, d.shift, d.twist] = p; d.bob = (1 - ease(ph/.18))*.05; if (beat % 4 === 1) d.liftR = s*.3; if (beat % 4 === 3) d.liftL = s*.3; break; }
+      case 'challenge': { const p = pose(CHAL, beat % 8, .25); [d.aL, d.aR, d.fL, d.fR, d.lean, d.shift, d.liftL, d.liftR] = p; if (beat % 8 >= 4 && beat % 8 <= 5) d.aL = d.aR = .15 + (1 - Math.abs(Math.cos(2*Math.PI*ph)))*.4; if (beat % 8 === 7) d.bob = s*.12; break; }
+      case 'electro': { // big straight-line arm whips (one arm at a time), arm wrap over the head, robot head slides, stomps on the beat
+        const w = beat % 4, e = ease(ph/.35), whip = w % 2 === 0 ? .2 + 2.4*e : 2.6 - 2.4*e;
+        if (w < 2) { d.aL = whip; d.fL = w === 1 ? -1.1 : -.2; d.aR = 1.57 + Math.sin(Math.PI*b)*.15; } else { d.aR = whip; d.fR = w === 3 ? -1.1 : -.2; d.aL = 1.57 - Math.sin(Math.PI*b)*.15; }
+        d.headX = (beat % 2 ? 1 : -1)*.05*ease(ph/.25); d.head = 0; if (on > 0) d.liftR = s*.25; else d.liftL = s*.25; d.bob = s*.02; break; }
+      case 'lyrical': { // slow, flowing half-time sway with long arm arcs and a leg extension
+        const q = Math.PI*b/4; d.aL = 1.1 + 1.0*Math.sin(q); d.aR = 1.1 + 1.0*Math.sin(q + 1.2); d.fL = .5*Math.sin(q*.5); d.fR = -.5*Math.sin(q*.5);
+        d.spin = Math.sin(q*.5)*1.0; d.lean = Math.sin(q)*.18; d.liftR = Math.max(0, Math.sin(q))*.5; d.slideR = Math.max(0, Math.sin(q))*.4; d.bob = .02*Math.sin(q); d.head = Math.sin(q + .8)*.3; break; }
+    }
     return d;
   }
-  let lastHalf = -1;
-  function beatSound(t, near){
-    const hb = Math.floor(t*BPM/30); if (hb === lastHalf) return; lastHalf = hb; if (!near) return;
-    beep(2600, .03, 'square', .025);
-    if (hb % 2 === 0) { beep(55, .18, 'sine', .35); beep([110, 110, 147, 131][Math.floor(hb/2) % 4], .2, 'sawtooth', .05); }
-    if (hb % 4 === 2) beep(190, .1, 'triangle', .18);
+  /* Original synthesized new-age hip-hop loop (92 BPM): boom-bap drums, sub bass, airy pads, soft melodic hook. No samples. */
+  const STEP = 60/BPM/4, midi = n => 440*Math.pow(2, (n - 69)/12);
+  const CHORDS = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 69], [48, 55, 59, 64, 67], [55, 59, 62, 64, 71]]; // Am9, Fmaj7, Cmaj7, G6
+  const HOOK = [76,0,0,74, 72,0,0,0, 69,0,72,0, 74,0,0,0, 76,0,79,0, 76,0,74,0, 72,0,0,0, 0,0,71,0];
+  let mus = null, nextStep = 0, nextTime = 0, musOn = false;
+  function initMusic(){
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const comp = actx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(actx.destination);
+    const master = actx.createGain(); master.gain.value = .9; master.connect(comp);
+    const delay = actx.createDelay(1); delay.delayTime.value = STEP*3; const fb = actx.createGain(); fb.gain.value = .32; const dw = actx.createGain(); dw.gain.value = .35; delay.connect(fb).connect(delay); delay.connect(dw).connect(master);
+    const noise = actx.createBuffer(1, actx.sampleRate, actx.sampleRate), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random()*2 - 1;
+    mus = { master, delay, noise };
+  }
+  function env(g, when, a, peak, dec){ g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(peak, when + a); g.gain.exponentialRampToValueAtTime(0.0001, when + a + dec); }
+  function voice(type, f, when, a, peak, dec, dest, f2){ const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.setValueAtTime(f, when); if (f2) o.frequency.exponentialRampToValueAtTime(f2, when + .12); env(g, when, a, peak, dec); o.connect(g).connect(dest || mus.master); o.start(when); o.stop(when + a + dec + .05); return o; }
+  function noiseHit(when, peak, dec, type, freq){ const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); src.buffer = mus.noise; f.type = type; f.frequency.value = freq; env(g, when, .002, peak, dec); src.connect(f).connect(g).connect(mus.master); src.start(when); src.stop(when + dec + .05); }
+  function playStep(n, when){
+    const st = n % 16, bar = Math.floor(n/16), ch = CHORDS[bar % 4]; if (st % 2) when += STEP*.14; // swing
+    if (st === 0 || st === 7 || st === 10 || (bar % 2 && st === 3)) voice('sine', 130, when, .004, 1.0, .32, null, 42); // kick
+    if (st === 4 || st === 12) { noiseHit(when, .55, .18, 'bandpass', 1900); voice('triangle', 190, when, .002, .3, .1); } // snare
+    if (st % 2 === 0) noiseHit(when, st === 14 ? .16 : .1, st === 14 ? .2 : .04, 'highpass', 7500); else if (st % 4 === 3) noiseHit(when, .05, .03, 'highpass', 8000); // hats
+    if (st === 0 || st === 10) voice('sine', midi(ch[0] - 24), when, .01, .5, STEP*5); // sub bass
+    if (st === 0) for (const nn of ch) { const o = actx.createOscillator(), o2 = actx.createOscillator(), lp = actx.createBiquadFilter(), g = actx.createGain(); o.type = o2.type = 'sawtooth'; o.frequency.value = midi(nn); o2.frequency.value = midi(nn)*1.006; lp.type = 'lowpass'; lp.frequency.value = 1100; g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(.035, when + .6); g.gain.setValueAtTime(.035, when + STEP*13); g.gain.exponentialRampToValueAtTime(0.0001, when + STEP*16 + .3); o.connect(lp); o2.connect(lp); lp.connect(g).connect(mus.master); o.start(when); o2.start(when); o.stop(when + STEP*16 + .4); o2.stop(when + STEP*16 + .4); } // airy pad
+    const hk = HOOK[n % 32]; if (hk) { const g = actx.createGain(); g.connect(mus.master); g.connect(mus.delay); voice('triangle', midi(hk), when, .01, .22, .45, g); voice('sine', midi(hk + 12), when, .01, .05, .3, g); } // soft hook
+  }
+  function musicTick(t, near){
+    if (!near) { musOn = false; return; }
+    try { if (!mus) initMusic(); if (actx.state === 'suspended') actx.resume(); } catch(e) { return; }
+    if (!musOn) { musOn = true; const sp = t/STEP; nextStep = Math.ceil(sp); nextTime = actx.currentTime + (nextStep - sp)*STEP; }
+    while (nextTime < actx.currentTime + .15) { playStep(nextStep, nextTime); nextStep++; nextTime += STEP; }
   }
   let bannerT = 0;
   function banner(txt){ $('banner').textContent = txt; $('banner').classList.remove('hide'); $('banner').style.animation = 'none'; void $('banner').offsetWidth; $('banner').style.animation = ''; clearTimeout(bannerT); bannerT = setTimeout(() => $('banner').classList.add('hide'), 2200); }
@@ -447,7 +497,7 @@ function tvMain(){
     for (const c of [...clouds].sort((a,b) => b.z - a.z)) drawCloud(c);
     // objects far to near
     for (const o of [...objs].sort((a,b) => b.z - a.z)) { if (o.z < -.5 || o.z > 100) continue; o.k === 'ring' ? drawRing(o) : o.k === 'storm' ? drawStorm(o, t) : o.k === 'moss' ? drawMoss(o, t) : drawGround(o, t); }
-    beatSound(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
+    musicTick(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
     // vapour trails, then planes
     cx.lineCap = 'round';
     for (const p of ps) for (const side of (p.tr || [])) for (let i = 1; i < side.length; i++) { const A = proj(side[i-1].x, side[i-1].y, side[i-1].z), B = proj(side[i].x, side[i].y, side[i].z); cx.strokeStyle = `rgba(255,255,255,${(i/side.length*.45).toFixed(3)})`; cx.lineWidth = Math.max(1, H*.006*A.s); cx.beginPath(); cx.moveTo(A.X, A.Y); cx.lineTo(B.X, B.Y); cx.stroke(); }
@@ -497,33 +547,56 @@ function tvMain(){
   }
   function drawMoss(o, t){
     // KeevQuatch: an original goofy forest giant who dances to the beat, rolls his googly eyes and wears a propeller beanie
-    const d = dance(t), hop = d.bob*1.2, B0 = proj(o.x, -GROUND, Math.max(o.z, 0)), B = proj(o.x, -GROUND + hop, Math.max(o.z, 0)), T = proj(o.x, o.top + hop, Math.max(o.z, 0)), hw = o.w/2*S*B.s, h = B.Y - T.Y, X = B.X + d.shift*hw*2;
+    const d = dance(t + o.seed*40), hop = d.bob*1.2, B0 = proj(o.x, -GROUND, Math.max(o.z, 0)), B = proj(o.x, -GROUND + hop, Math.max(o.z, 0)), T = proj(o.x, o.top + hop, Math.max(o.z, 0)), hw = o.w/2*S*B.s, h = B.Y - T.Y, X = B.X + d.shift*hw*2;
     cx.globalAlpha = Math.min(1, (100 - o.z)/25) * (o.z < 0 ? .4 : 1);
     cx.fillStyle = 'rgba(0,30,20,.25)'; cx.beginPath(); cx.ellipse(X, B0.Y, hw*(.8 - hop*2), Math.max(2, hw*.12), 0, 0, 7); cx.fill();
     const gl = cx.createRadialGradient(X, T.Y + h*.4, 0, X, T.Y + h*.4, h*.8); gl.addColorStop(0,'rgba(255,214,90,.45)'); gl.addColorStop(1,'rgba(255,214,90,0)'); cx.fillStyle = gl; cx.beginPath(); cx.arc(X, T.Y + h*.4, h*.8, 0, 7); cx.fill();
     const fur = '#7a5236', dark = '#4d3220', shag = (cx0, cy0, rx, ry, n) => { cx.beginPath(); for (let i = 0; i <= n; i++) { const a = i/n*Math.PI*2, r = i % 2 ? 1.08 : .96; cx.lineTo(cx0 + Math.cos(a)*rx*r, cy0 + Math.sin(a)*ry*r); } cx.fill(); };
-    cx.save(); cx.translate(X, B.Y); cx.rotate(d.lean); const sx = Math.cos(d.spin); cx.scale(Math.sign(sx || 1)*Math.max(.12, Math.abs(sx)), 1); cx.translate(-X, -B.Y);
-    // legs: knee lifts and back-slides on the beat
-    cx.fillStyle = dark; for (const sd of [-1,1]) { const lift = (sd < 0 ? d.liftL : d.liftR)*h*.12, slide = (sd < 0 ? d.slideL : d.slideR)*hw*.25; cx.fillRect(X + sd*hw*.25 - hw*.13 + slide*sd, B.Y - h*.32, hw*.26, h*.3 - lift); cx.beginPath(); cx.ellipse(X + sd*hw*.3 + slide*sd, B.Y - h*.02 - lift, hw*.26, h*.05, 0, 0, 7); cx.fill(); }
-    // noodle arms hitting the dance pose
-    cx.strokeStyle = fur; cx.lineCap = 'round'; cx.lineWidth = hw*.2;
-    for (const sd of [-1,1]) { const a = sd < 0 ? d.aL : d.aR, sxp = X + sd*hw*.38, syp = T.Y + h*.42, L = h*.42, hx = sxp + sd*Math.sin(a)*L, hy = syp - Math.cos(a)*L, mx = (sxp + hx)/2 + sd*Math.cos(a)*L*.18, my = (syp + hy)/2 + Math.sin(a)*L*.18; cx.beginPath(); cx.moveTo(sxp, syp); cx.quadraticCurveTo(mx, my, hx, hy); cx.stroke(); cx.fillStyle = dark; cx.beginPath(); cx.arc(hx, hy, hw*.13, 0, 7); cx.fill(); }
-    // shaggy body + belly
-    cx.fillStyle = fur; shag(X, T.Y + h*.55, hw*.5, h*.3, 30);
-    cx.fillStyle = '#a77b55'; cx.beginPath(); cx.ellipse(X, T.Y + h*.6, hw*.28, h*.18, 0, 0, 7); cx.fill();
-    cx.fillStyle = '#6a9b3c'; for (const sd of [-1,1]) { cx.beginPath(); cx.ellipse(X + sd*hw*.33, T.Y + h*.36, hw*.16, h*.05, sd*.4, 0, 7); cx.fill(); }
-    // head with googly eyes and tongue
-    const hr = Math.min(hw*.36, h*.17), hy0 = T.Y + hr*1.05 + Math.sin(d.head)*hr*.15;
-    cx.fillStyle = fur; shag(X, hy0, hr, hr, 22);
-    cx.fillStyle = '#d2aa82'; cx.beginPath(); cx.ellipse(X, hy0 + hr*.15, hr*.66, hr*.58, 0, 0, 7); cx.fill();
-    for (const sd of [-1,1]) { const er = hr*(sd < 0 ? .24 : .3), ex = X + sd*hr*.3, ey = hy0 - hr*.05, ra = t*(sd < 0 ? 6 : -8); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(ex, ey, er, 0, 7); cx.fill(); cx.strokeStyle = '#1b130d'; cx.lineWidth = Math.max(1, hr*.04); cx.stroke(); cx.fillStyle = '#1b130d'; cx.beginPath(); cx.arc(ex + Math.cos(ra)*er*.45, ey + Math.sin(ra)*er*.45, er*.45, 0, 7); cx.fill(); }
-    cx.fillStyle = '#3a1a10'; cx.beginPath(); cx.ellipse(X, hy0 + hr*.38, hr*.3, hr*.16, 0, 0, Math.PI); cx.fill();
-    cx.fillStyle = '#ff6f8e'; cx.beginPath(); cx.ellipse(X + hr*.06, hy0 + hr*(.5 + .08*Math.sin(t*8)), hr*.14, hr*.2, .2, 0, 7); cx.fill();
-    // propeller beanie
-    cx.fillStyle = '#2ec4b6'; cx.beginPath(); cx.arc(X, hy0 - hr*.55, hr*.55, Math.PI, 0); cx.fill(); cx.fillStyle = '#ffd23f'; cx.fillRect(X - hr*.55, hy0 - hr*.62, hr*1.1, hr*.12);
-    cx.fillStyle = '#ff5a4e'; cx.fillRect(X - hr*.03, hy0 - hr*1.25, hr*.06, hr*.2); const pa = t*25; cx.beginPath(); cx.ellipse(X, hy0 - hr*1.25, hr*.55*Math.abs(Math.cos(pa)), hr*.08, 0, 0, 7); cx.fill();
+    const hr = Math.min(hw*.36, h*.17);
+    cx.save(); cx.translate(X, B.Y); cx.rotate(d.lean); const sx = Math.cos(d.spin + d.twist*.5); cx.scale(Math.sign(sx || 1)*Math.max(.12, Math.abs(sx)), 1); cx.translate(-X, -B.Y);
+    if (d.profile) {
+      // side view (facing right): legs swing front and back, one arm pumping, one googly eye
+      const hipY = B.Y - h*.3;
+      for (const [lift, slide, back] of [[d.liftL, d.slideL, 1], [d.liftR, d.slideR, 0]]) {
+        const fx = X + lift*hw*.45 - slide*hw*.55, fy = B.Y - h*.02 - lift*h*.14;
+        cx.strokeStyle = back ? '#3c2718' : dark; cx.lineWidth = hw*.24; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(X, hipY); cx.quadraticCurveTo(X + lift*hw*.5, hipY + h*.12 - lift*h*.1, fx, fy - h*.03); cx.stroke();
+        cx.fillStyle = back ? '#3c2718' : dark; cx.beginPath(); cx.ellipse(fx + hw*.1, fy, hw*.24, h*.045, 0, 0, 7); cx.fill();
+      }
+      const armDraw = (f, col) => { const sxp = X + hw*.05, syp = T.Y + h*.42, L = h*.34, a = Math.PI - f, hx = sxp + Math.sin(a)*L, hy = syp - Math.cos(a)*L; cx.strokeStyle = col; cx.lineWidth = hw*.2; cx.beginPath(); cx.moveTo(sxp, syp); cx.quadraticCurveTo(sxp + Math.sin(a)*L*.5 + hw*.12, syp - Math.cos(a)*L*.5 - h*.06, hx, hy); cx.stroke(); cx.fillStyle = dark; cx.beginPath(); cx.arc(hx, hy, hw*.12, 0, 7); cx.fill(); };
+      armDraw(d.fR, '#5e3e28');
+      cx.fillStyle = fur; shag(X, T.Y + h*.55, hw*.36, h*.3, 30);
+      cx.fillStyle = '#a77b55'; cx.beginPath(); cx.ellipse(X + hw*.2, T.Y + h*.6, hw*.12, h*.17, 0, 0, 7); cx.fill();
+      cx.fillStyle = '#6a9b3c'; cx.beginPath(); cx.ellipse(X - hw*.12, T.Y + h*.36, hw*.18, h*.05, -.3, 0, 7); cx.fill();
+      armDraw(d.fL, fur);
+      const hx0 = X + hw*.08, hy0 = T.Y + hr*1.05 + Math.sin(d.head)*hr*.15;
+      cx.fillStyle = fur; shag(hx0, hy0, hr, hr, 22);
+      cx.fillStyle = '#d2aa82'; cx.beginPath(); cx.ellipse(hx0 + hr*.45, hy0 + hr*.15, hr*.45, hr*.55, 0, 0, 7); cx.fill();
+      const ra = t*7, er = hr*.28, ex = hx0 + hr*.55, ey = hy0 - hr*.05; cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(ex, ey, er, 0, 7); cx.fill(); cx.strokeStyle = '#1b130d'; cx.lineWidth = Math.max(1, hr*.04); cx.stroke(); cx.fillStyle = '#1b130d'; cx.beginPath(); cx.arc(ex + Math.cos(ra)*er*.45, ey + Math.sin(ra)*er*.45, er*.45, 0, 7); cx.fill();
+      cx.fillStyle = '#ff6f8e'; cx.beginPath(); cx.ellipse(hx0 + hr*.85, hy0 + hr*(.45 + .08*Math.sin(t*8)), hr*.2, hr*.1, .3, 0, 7); cx.fill();
+      cx.fillStyle = '#2ec4b6'; cx.beginPath(); cx.arc(hx0, hy0 - hr*.55, hr*.55, Math.PI, 0); cx.fill(); cx.fillStyle = '#ffd23f'; cx.fillRect(hx0 - hr*.55, hy0 - hr*.62, hr*1.1, hr*.12);
+      cx.fillStyle = '#ff5a4e'; cx.fillRect(hx0 - hr*.03, hy0 - hr*1.25, hr*.06, hr*.2); cx.beginPath(); cx.ellipse(hx0, hy0 - hr*1.25, hr*.55*Math.abs(Math.cos(t*25)), hr*.08, 0, 0, 7); cx.fill();
+    } else {
+      // front view: legs with knee lifts, slides and heel-toe twists
+      cx.fillStyle = dark; for (const sd of [-1,1]) { const lift = (sd < 0 ? d.liftL : d.liftR)*h*.12, slide = (sd < 0 ? d.slideL : d.slideR)*hw*.25, tw = sd < 0 ? d.twistL : d.twistR; cx.fillRect(X + sd*hw*.25 - hw*.13 + slide*sd, B.Y - h*.32, hw*.26, h*.3 - lift); cx.beginPath(); cx.ellipse(X + sd*hw*.3 + slide*sd, B.Y - h*.02 - lift, hw*.26*(1 - Math.abs(tw)*.35), h*.05, tw*.5, 0, 7); cx.fill(); }
+      // noodle arms hitting the pose (a forward swing shortens the arm)
+      cx.strokeStyle = fur; cx.lineCap = 'round'; cx.lineWidth = hw*.2;
+      for (const sd of [-1,1]) { const a = sd < 0 ? d.aL : d.aR, f = sd < 0 ? d.fL : d.fR, sxp = X + sd*hw*.38, syp = T.Y + h*.42, L = h*.42*Math.max(.45, Math.cos(f*.8)), hx = sxp + sd*Math.sin(a)*L, hy = syp - Math.cos(a)*L, mx = (sxp + hx)/2 + sd*Math.cos(a)*L*.18, my = (syp + hy)/2 + Math.sin(a)*L*.18; cx.beginPath(); cx.moveTo(sxp, syp); cx.quadraticCurveTo(mx, my, hx, hy); cx.stroke(); cx.fillStyle = dark; cx.beginPath(); cx.arc(hx, hy, hw*.13*(1 + Math.max(0, -f)*.2), 0, 7); cx.fill(); }
+      cx.fillStyle = fur; shag(X, T.Y + h*.55, hw*.5, h*.3, 30);
+      cx.fillStyle = '#a77b55'; cx.beginPath(); cx.ellipse(X, T.Y + h*.6, hw*.28, h*.18, 0, 0, 7); cx.fill();
+      cx.fillStyle = '#6a9b3c'; for (const sd of [-1,1]) { cx.beginPath(); cx.ellipse(X + sd*hw*.33, T.Y + h*.36, hw*.16, h*.05, sd*.4, 0, 7); cx.fill(); }
+      const hx0 = X + d.headX*hw*2, hy0 = T.Y + hr*1.05 + Math.sin(d.head)*hr*.15;
+      cx.save(); cx.translate(hx0, hy0); cx.rotate(d.head*.6); cx.translate(-hx0, -hy0);
+      cx.fillStyle = fur; shag(hx0, hy0, hr, hr, 22);
+      cx.fillStyle = '#d2aa82'; cx.beginPath(); cx.ellipse(hx0, hy0 + hr*.15, hr*.66, hr*.58, 0, 0, 7); cx.fill();
+      for (const sd of [-1,1]) { const er = hr*(sd < 0 ? .24 : .3), ex = hx0 + sd*hr*.3, ey = hy0 - hr*.05, ra = t*(sd < 0 ? 6 : -8); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(ex, ey, er, 0, 7); cx.fill(); cx.strokeStyle = '#1b130d'; cx.lineWidth = Math.max(1, hr*.04); cx.stroke(); cx.fillStyle = '#1b130d'; cx.beginPath(); cx.arc(ex + Math.cos(ra)*er*.45, ey + Math.sin(ra)*er*.45, er*.45, 0, 7); cx.fill(); }
+      cx.fillStyle = '#3a1a10'; cx.beginPath(); cx.ellipse(hx0, hy0 + hr*.38, hr*.3, hr*.16, 0, 0, Math.PI); cx.fill();
+      cx.fillStyle = '#ff6f8e'; cx.beginPath(); cx.ellipse(hx0 + hr*.06, hy0 + hr*(.5 + .08*Math.sin(t*8)), hr*.14, hr*.2, .2, 0, 7); cx.fill();
+      cx.fillStyle = '#2ec4b6'; cx.beginPath(); cx.arc(hx0, hy0 - hr*.55, hr*.55, Math.PI, 0); cx.fill(); cx.fillStyle = '#ffd23f'; cx.fillRect(hx0 - hr*.55, hy0 - hr*.62, hr*1.1, hr*.12);
+      cx.fillStyle = '#ff5a4e'; cx.fillRect(hx0 - hr*.03, hy0 - hr*1.25, hr*.06, hr*.2); cx.beginPath(); cx.ellipse(hx0, hy0 - hr*1.25, hr*.55*Math.abs(Math.cos(t*25)), hr*.08, 0, 0, 7); cx.fill();
+      cx.restore();
+    }
     cx.restore();
-    if (o.z > 0 && o.z < 70) { cx.font = `800 ${Math.max(12, Math.round(hw*.3))}px "Baloo 2",sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 4; cx.strokeStyle = 'rgba(40,20,0,.6)'; cx.strokeText('KeevQuatch +50', X, T.Y - h*.12); cx.fillStyle = '#ffe07a'; cx.fillText('KeevQuatch +50', X, T.Y - h*.12); cx.font = `700 ${Math.max(11, Math.round(hw*.2))}px "Baloo 2",sans-serif`; cx.strokeText(d.name, X, T.Y - h*.12 + Math.max(14, hw*.25)); cx.fillStyle = '#fff'; cx.fillText(d.name, X, T.Y - h*.12 + Math.max(14, hw*.25)); }
+    if (o.z > 0 && o.z < 70) { cx.font = `800 ${Math.max(12, Math.round(hw*.3))}px "Baloo 2",sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 4; cx.strokeStyle = 'rgba(40,20,0,.6)'; cx.strokeText('KeevQuatch +50', X, T.Y - h*.12); cx.fillStyle = '#ffe07a'; cx.fillText('KeevQuatch +50', X, T.Y - h*.12); }
     cx.globalAlpha = 1;
   }
   function drawCloud(c){
