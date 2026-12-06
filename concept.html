@@ -38,7 +38,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 <div id="inst" class="glass"><b id="spd">0</b><span>KTS</span><b id="alt">0</b><span>FT</span><b id="hdg">000</b><span>HDG</span></div>
 <div id="score" class="glass"><div class="small">Score</div><b id="pts">0</b><div class="small" id="hoops">0 hoops</div></div>
 <div id="join" class="glass"><div id="qr"></div><div><div class="small">Phone pilot: scan, or type</div><div id="code">····</div><div class="small" id="jtxt">Connecting…</div></div></div>
-<div id="tag" class="glass">Concept preview of a realistic look · <a href="./">Back to the classic game</a></div>
+<div id="tag" class="glass">Concept preview of a realistic look · <a href="./">Back to the launcher</a></div>
 <div id="msg"></div>
 <div id="start"><div class="glass"><h1>Updraft Rally: Sim Look</h1>
   <p>A concept of a realistic flight-sim style: golden-hour sky, mountains, lakes, forests and a detailed prop plane. Fly through the gold hoops and stay above the terrain.</p>
@@ -166,7 +166,7 @@ function startPeer(){
   if (!window.Peer) { $('jtxt').textContent = 'Phone link unavailable.'; return; }
   code = Array.from({length:4}, () => 'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random()*23)]).join('');
   peer = new Peer('updraft-rally-v1-' + code);
-  peer.on('open', () => { const url = new URL('./', location.href).href + '?join=' + code; $('code').textContent = code; $('jtxt').textContent = 'One phone pilot in this concept.'; try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 1, scalable: true }); } catch(e) {} });
+  peer.on('open', () => { const url = new URL('game.html', location.href).href + '?join=' + code; $('code').textContent = code; $('jtxt').textContent = 'One phone pilot in this concept.'; try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 1, scalable: true }); } catch(e) {} });
   peer.on('error', e => { if (e.type === 'unavailable-id') { peer.destroy(); startPeer(); } else $('jtxt').textContent = 'Phone link: ' + e.type; });
   peer.on('connection', c => c.on('data', m => { if (!m || typeof m !== 'object') return; if (m.t === 'hi') c.send({ t: 'you', color: '#c0392b', state: 'play', mode: 'free' }); if (m.t === 'tilt') { phone.x = Math.max(-1, Math.min(1, +m.x || 0)); phone.y = Math.max(-1, Math.min(1, +m.y || 0)); phone.last = performance.now(); phone.conn = c; } }));
 }
