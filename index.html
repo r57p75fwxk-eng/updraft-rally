@@ -24,6 +24,9 @@ canvas#sky{position:fixed;inset:0;width:100%;height:100%;display:block}
 .timer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:min(60vw,700px);height:12px;border-radius:6px;background:rgba(10,16,40,.5);overflow:hidden}
 .timer b{display:block;height:100%;background:var(--gold);width:100%}
 .big{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:clamp(60px,14vw,220px);text-shadow:0 6px 0 rgba(0,0,0,.25)}
+.banner{position:absolute;left:50%;top:22%;transform:translateX(-50%);background:linear-gradient(#ffe07a,#ffb21e);color:#3a2100;font-weight:800;font-size:clamp(26px,4.5vw,64px);padding:.2em .8em;border-radius:24px;box-shadow:0 10px 40px rgba(0,0,0,.35);white-space:nowrap;animation:bob .5s ease-out}
+@keyframes bob{from{transform:translateX(-50%) scale(.6)}to{transform:translateX(-50%) scale(1)}}
+@media(prefers-reduced-motion:reduce){.banner{animation:none}}
 .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(940px,92vw);max-height:90vh;overflow:auto;background:rgba(12,20,52,.86);border-radius:28px;padding:clamp(18px,3vw,36px);display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;backdrop-filter:blur(10px);box-shadow:0 30px 80px rgba(0,0,0,.4)}
 .panel h1{font-size:clamp(34px,5vw,58px);line-height:1;margin:0 0 6px;font-weight:800;color:var(--gold)}
 .panel p{margin:6px 0}
@@ -64,12 +67,13 @@ select option{color:#000}
   <div class="chips" id="chips"></div>
   <div class="timer hide" id="timer"><b id="tbar"></b></div>
   <div class="big hide" id="big"></div>
+  <div class="banner hide" id="banner"></div>
 </div>
 
 <div class="panel" id="lobby">
   <div>
     <h1>Updraft Rally</h1>
-    <p>Fly through the gold hoops, dodge the storm clouds. Every pilot steers by tilting a phone, or a phone taped to a balance board.</p>
+    <p>Fly through the gold hoops. Dodge storm clouds, and don't fly into trees, radio towers or hills. Every pilot steers by tilting a phone, or a phone taped to a balance board.</p>
     <div class="list" id="plist"><div class="note">No pilots yet. Scan the code with a phone, or press an arrow key or W A S D to fly with the keyboard.</div></div>
     <label class="note">Difficulty
       <select id="diff"><option value="easy">Easy: big hoops, slower (balance boards)</option><option value="normal" selected>Normal</option><option value="hard">Hard: small hoops, fast</option></select>
@@ -90,7 +94,7 @@ select option{color:#000}
 <div class="panel hide" id="results">
   <div><h1 id="rTitle">Round over</h1><div class="list" id="rlist"></div>
     <div class="btns"><button id="again">Fly again</button><button class="ghost" id="toLobby">Back to lobby</button></div></div>
-  <div class="note"><p>Hoop = 10 points × your streak (up to ×5).</p><p>Storm cloud = −15 and resets your streak.</p><p>Team hoop (everyone through) = +5 each.</p></div>
+  <div class="note"><p>Hoop = 10 points × your streak (up to ×5).</p><p>Storm cloud = −15 and resets your streak.</p><p>Hitting a tree, tower or hill = −20, resets your streak and bounces you up.</p><p>Fly into Mossback, the giant forest creature = +50 bonus.</p><p>Team hoop (everyone through) = +5 each.</p></div>
 </div>
 
 <div class="pad hide" id="pad">
@@ -142,7 +146,7 @@ function tvMain(){
   const ro = new ResizeObserver(size); ro.observe(document.body); size();
 
   const F = 6, XR = 1.7, YR = 0.85, GROUND = 1.45;
-  const DIFF = { easy:{r:.42, v:13, gap:19, haz:.25}, normal:{r:.32, v:17, gap:16, haz:.45}, hard:{r:.24, v:22, gap:14, haz:.65} };
+  const DIFF = { easy:{r:.42, v:13, gap:19, haz:.25, gnd:.35}, normal:{r:.32, v:17, gap:16, haz:.45, gnd:.55}, hard:{r:.24, v:22, gap:14, haz:.65, gnd:.75} };
   const players = new Map();
   let state = 'lobby', tLeft = 90, countT = 0, objs = [], spawnZ = 0, lastRing = {x:0,y:0}, pops = [], scroll = 0, shake = 0;
   let diff = DIFF.normal, code = '', peer = null, linkOk = false, trailT = 0;
@@ -230,11 +234,25 @@ function tvMain(){
 
   /* --- course --- */
   function spawn(){
-    const r = diff.r, nx = clamp(lastRing.x + (Math.random()*2-1)*1.1, -XR+.25, XR-.25), ny = clamp(lastRing.y + (Math.random()*2-1)*.7, -YR+.2, YR-.2);
+    const prev = lastRing, r = diff.r, nx = clamp(lastRing.x + (Math.random()*2-1)*1.1, -XR+.25, XR-.25), ny = clamp(lastRing.y + (Math.random()*2-1)*.7, -YR+.2, YR-.2);
     objs.push({k:'ring', x:nx, y:ny, z:spawnZ, r, done:false}); lastRing = {x:nx, y:ny};
     if (Math.random() < diff.haz) { let hx, hy, n = 0; do { hx = (Math.random()*2-1)*XR; hy = (Math.random()*2-1)*YR; n++; } while (Math.hypot(hx-nx, hy-ny) < 1 && n < 20); objs.push({k:'storm', x:hx, y:hy, z:spawnZ + diff.gap/2, r:.3, done:false}); }
+    if (Math.random() < diff.gnd) {
+      const f = Math.random() < .5 ? .3 : .7, px = prev.x + (nx - prev.x)*(1 - f), py = prev.y + (ny - prev.y)*(1 - f);
+      const kind = ['tree','tree','tower','hill'][Math.floor(Math.random()*4)];
+      const w = kind === 'hill' ? 1.1 : kind === 'tower' ? .14 : .32, lo = {tree:-.55, tower:-.2, hill:-.62}[kind], hi = {tree:-.25, tower:.35, hill:-.38}[kind];
+      for (let n = 0; n < 20; n++) {
+        const ox = (Math.random()*2-1)*XR; let top = lo + Math.random()*(hi - lo);
+        if (Math.abs(ox - px) < w/2 + .35) top = Math.min(top, py - .35);
+        if (top >= -YR + .12) { objs.push({k:kind, x:ox, w, top, z:spawnZ - diff.gap*f, done:false, seed:Math.random()}); break; }
+      }
+    }
+    if (state === 'play' && !objs.some(o => o.k === 'moss') && Math.random() < .09) {
+      for (let n = 0; n < 20; n++) { const ox = (Math.random()*2-1)*(XR - .3); if (Math.abs(ox - nx) > .95) { objs.push({k:'moss', x:ox, w:1, top:.15 + Math.random()*.4, z:spawnZ + diff.gap*.5, done:false, seed:Math.random()}); break; } }
+    }
     spawnZ += diff.gap;
   }
+  function groundTop(o, x){ const dx = Math.abs(x - o.x), hw = o.w/2 + (o.k === 'hill' ? 0 : .16); if (dx > hw) return -9; return o.k === 'hill' ? -GROUND + (o.top + GROUND)*Math.sqrt(1 - (dx/hw)**2) : o.top; }
   function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
   function pop(p, txt){ pops.push({x:p.x, y:p.y + .25, txt, color:p.color, t:1.2}); }
 
@@ -260,7 +278,7 @@ function tvMain(){
     if (flying) { while (spawnZ < 110) spawn(); spawnZ -= v*dt; }
     for (const o of objs) {
       const pz = o.z; o.z -= v*dt;
-      if (!o.done && pz > 0 && o.z <= 0 && state === 'play') { o.done = true; o.k === 'ring' ? passRing(o) : passStorm(o); }
+      if (!o.done && pz > 0 && o.z <= 0 && state === 'play') { o.done = true; o.k === 'ring' ? passRing(o) : o.k === 'storm' ? passStorm(o) : o.k === 'moss' ? passMoss(o) : passGround(o); }
     }
     objs = objs.filter(o => o.z > -3);
     for (const c of clouds) { c.z -= v*dt*.6; if (c.z < -3) { c.z = 110 + Math.random()*10; c.x = (Math.random()*2-1)*7; c.y = .7 + Math.random()*2.2; } }
@@ -282,6 +300,16 @@ function tvMain(){
     if (n) beep(700 + n*120, .18, 'triangle');
     if (n === ps.length && ps.length > 1) { for (const p of ps) { p.score += 5; pop(p, 'TEAM +5'); } beep(1200,.3,'triangle'); }
     renderLobby();
+  }
+  function passGround(o){
+    for (const p of players.values()) if (p.y < groundTop(o, p.x) + .06) { p.score = Math.max(0, p.score - 20); p.combo = 0; p.bumps++; p.wob = 1.4; shake = 1.3; p.ty = Math.min(YR, groundTop(o, p.x) + .45); p.y = Math.max(p.y, groundTop(o, p.x) + .1); pop(p, 'CRASH −20'); send(p, {t:'crash', score:p.score}); beep(80,.5,'square',.2); beep(60,.6,'sawtooth',.15); renderLobby(); }
+  }
+  let bannerT = 0;
+  function banner(txt){ $('banner').textContent = txt; $('banner').classList.remove('hide'); $('banner').style.animation = 'none'; void $('banner').offsetWidth; $('banner').style.animation = ''; clearTimeout(bannerT); bannerT = setTimeout(() => $('banner').classList.add('hide'), 2200); }
+  function passMoss(o){
+    const got = [];
+    for (const p of players.values()) if (p.y < groundTop(o, p.x) + .08) { p.score += 50; got.push(p.name); pop(p, '+50'); send(p, {t:'moss', score:p.score}); }
+    if (got.length) { banner('Mossback bonus! +50 ' + got.join(', ')); [523,659,784,1047].forEach((f,i) => setTimeout(() => beep(f,.25,'triangle'), i*110)); renderLobby(); }
   }
   function passStorm(o){
     for (const p of players.values()) if (Math.hypot(p.x - o.x, p.y - o.y) <= o.r + .18) { p.score = Math.max(0, p.score - 15); p.combo = 0; p.bumps++; p.wob = 1; shake = 1; pop(p, '−15'); send(p, {t:'bump', score:p.score}); beep(110,.35,'sawtooth',.2); renderLobby(); }
@@ -313,7 +341,7 @@ function tvMain(){
     const hz = cx.createLinearGradient(0,H*.5,0,H*.62); hz.addColorStop(0,'rgba(255,201,133,.8)'); hz.addColorStop(1,'rgba(255,201,133,0)'); cx.fillStyle = hz; cx.fillRect(-20,H*.5,W+40,H*.12);
     for (const c of [...clouds].sort((a,b) => b.z - a.z)) drawCloud(c);
     // objects far to near
-    for (const o of [...objs].sort((a,b) => b.z - a.z)) { if (o.z < -.5 || o.z > 100) continue; o.k === 'ring' ? drawRing(o) : drawStorm(o, t); }
+    for (const o of [...objs].sort((a,b) => b.z - a.z)) { if (o.z < -.5 || o.z > 100) continue; o.k === 'ring' ? drawRing(o) : o.k === 'storm' ? drawStorm(o, t) : o.k === 'moss' ? drawMoss(o, t) : drawGround(o, t); }
     // vapour trails, then planes
     cx.lineCap = 'round';
     for (const p of ps) for (const side of (p.tr || [])) for (let i = 1; i < side.length; i++) { const A = proj(side[i-1].x, side[i-1].y, side[i-1].z), B = proj(side[i].x, side[i].y, side[i].z); cx.strokeStyle = `rgba(255,255,255,${(i/side.length*.45).toFixed(3)})`; cx.lineWidth = Math.max(1, H*.006*A.s); cx.beginPath(); cx.moveTo(A.X, A.Y); cx.lineTo(B.X, B.Y); cx.stroke(); }
@@ -339,6 +367,53 @@ function tvMain(){
     for (const [dx,dy,r] of [[-.5,.1,.55],[0,-.15,.7],[.5,.1,.5],[0,.25,.5]]) { cx.beginPath(); cx.arc(P.X+dx*R, P.Y+dy*R, r*R, 0, 7); cx.fill(); }
     cx.fillStyle = '#57507a'; cx.beginPath(); cx.arc(P.X-.1*R, P.Y-.3*R, .4*R, 0, 7); cx.fill();
     if (Math.sin(t*9 + o.x*5) > .6) { cx.strokeStyle = '#ffe14d'; cx.lineWidth = Math.max(2, R*.08); cx.beginPath(); cx.moveTo(P.X, P.Y+.4*R); cx.lineTo(P.X-.15*R, P.Y+.8*R); cx.lineTo(P.X+.1*R, P.Y+.8*R); cx.lineTo(P.X-.05*R, P.Y+1.2*R); cx.stroke(); }
+    cx.globalAlpha = 1;
+  }
+  function drawGround(o, t){
+    const B = proj(o.x, -GROUND, Math.max(o.z, 0)), T = proj(o.x, o.top, Math.max(o.z, 0)), hw = o.w/2*S*B.s, h = B.Y - T.Y;
+    cx.globalAlpha = Math.min(1, (100 - o.z)/25) * (o.z < 0 ? .5 : 1);
+    cx.fillStyle = 'rgba(0,30,20,.25)'; cx.beginPath(); cx.ellipse(B.X + hw*.3, B.Y, hw*1.4 + 4, Math.max(2, hw*.18), 0, 0, 7); cx.fill();
+    if (o.k === 'hill') {
+      const g = cx.createLinearGradient(0, T.Y, 0, B.Y); g.addColorStop(0,'#3fae7c'); g.addColorStop(1,'#145f4a');
+      cx.fillStyle = g; cx.beginPath(); cx.ellipse(B.X, B.Y, hw, h, 0, Math.PI, 0); cx.fill();
+      cx.fillStyle = 'rgba(255,220,160,.25)'; cx.beginPath(); cx.ellipse(B.X - hw*.25, T.Y + h*.35, hw*.35, h*.25, -.3, 0, 7); cx.fill();
+      cx.fillStyle = '#e8edf2'; cx.beginPath(); cx.ellipse(B.X, T.Y + h*.05, hw*.18, h*.06, 0, 0, 7); cx.fill();
+    } else if (o.k === 'tree') {
+      cx.fillStyle = '#5a3b26'; cx.fillRect(B.X - hw*.12, B.Y - h*.25, hw*.24, h*.25);
+      for (let i = 0; i < 3; i++) { const y0 = B.Y - h*(.18 + i*.26), y1 = y0 - h*.45, ww = hw*(1 - i*.22); cx.fillStyle = ['#0f5a3e','#167048','#1f8553'][i]; cx.beginPath(); cx.moveTo(B.X - ww, y0); cx.lineTo(B.X, Math.max(y1, T.Y)); cx.lineTo(B.X + ww, y0); cx.closePath(); cx.fill(); }
+      cx.fillStyle = 'rgba(255,220,160,.18)'; cx.beginPath(); cx.moveTo(B.X, T.Y); cx.lineTo(B.X - hw*.6, B.Y - h*.3); cx.lineTo(B.X - hw*.2, B.Y - h*.3); cx.closePath(); cx.fill();
+    } else {
+      const lw = Math.max(1, hw*.12); cx.lineWidth = lw;
+      for (let i = 0; i < 6; i++) { const ya = B.Y - h*i/6, yb = B.Y - h*(i+1)/6, wa = hw*(1 - i/7), wb = hw*(1 - (i+1)/7); cx.strokeStyle = i % 2 ? '#f4f4f4' : '#e0412f'; cx.beginPath(); cx.moveTo(B.X - wa, ya); cx.lineTo(B.X - wb, yb); cx.moveTo(B.X + wa, ya); cx.lineTo(B.X + wb, yb); cx.moveTo(B.X - wa, ya); cx.lineTo(B.X + wb, yb); cx.stroke(); }
+      if ((t*1.5 + o.seed) % 1 < .5) { const g = cx.createRadialGradient(B.X, T.Y, 0, B.X, T.Y, hw*1.6 + 6); g.addColorStop(0,'rgba(255,50,40,1)'); g.addColorStop(1,'rgba(255,50,40,0)'); cx.fillStyle = g; cx.beginPath(); cx.arc(B.X, T.Y, hw*1.6 + 6, 0, 7); cx.fill(); }
+    }
+    cx.globalAlpha = 1;
+  }
+  function drawMoss(o, t){
+    // Mossback: an original friendly forest giant, shaggy and moss-covered, waving pilots in for a bonus
+    const B = proj(o.x, -GROUND, Math.max(o.z, 0)), T = proj(o.x, o.top, Math.max(o.z, 0)), hw = o.w/2*S*B.s, h = B.Y - T.Y, X = B.X;
+    cx.globalAlpha = Math.min(1, (100 - o.z)/25) * (o.z < 0 ? .4 : 1);
+    const gl = cx.createRadialGradient(X, T.Y + h*.4, 0, X, T.Y + h*.4, h*.8); gl.addColorStop(0,'rgba(255,214,90,.45)'); gl.addColorStop(1,'rgba(255,214,90,0)'); cx.fillStyle = gl; cx.beginPath(); cx.arc(X, T.Y + h*.4, h*.8, 0, 7); cx.fill();
+    const fur = '#7a5236', dark = '#4d3220', wave = Math.sin(t*6 + o.seed*6), shag = (cx0, cy0, rx, ry, n) => { cx.beginPath(); for (let i = 0; i <= n; i++) { const a = i/n*Math.PI*2, r = i % 2 ? 1.08 : .96; cx.lineTo(cx0 + Math.cos(a)*rx*r, cy0 + Math.sin(a)*ry*r); } cx.fill(); };
+    // legs and big feet
+    cx.fillStyle = dark; for (const sd of [-1,1]) { cx.fillRect(X + sd*hw*.25 - hw*.13, B.Y - h*.32, hw*.26, h*.3); cx.beginPath(); cx.ellipse(X + sd*hw*.3, B.Y - h*.02, hw*.24, h*.045, 0, 0, 7); cx.fill(); }
+    // arms raised, waving
+    cx.strokeStyle = fur; cx.lineCap = 'round'; cx.lineWidth = hw*.2;
+    for (const sd of [-1,1]) { const hx = X + sd*hw*(.85 + .08*wave*sd), hy = T.Y + h*(.08 - .05*wave*sd); cx.beginPath(); cx.moveTo(X + sd*hw*.38, T.Y + h*.42); cx.quadraticCurveTo(X + sd*hw*.8, T.Y + h*.4, hx, hy); cx.stroke(); cx.fillStyle = dark; cx.beginPath(); cx.arc(hx, hy, hw*.13, 0, 7); cx.fill(); }
+    // shaggy body + belly
+    cx.fillStyle = fur; shag(X, T.Y + h*.55, hw*.5, h*.3, 30);
+    cx.fillStyle = '#a77b55'; cx.beginPath(); cx.ellipse(X, T.Y + h*.6, hw*.28, h*.18, 0, 0, 7); cx.fill();
+    // moss on shoulders
+    cx.fillStyle = '#6a9b3c'; for (const sd of [-1,1]) { cx.beginPath(); cx.ellipse(X + sd*hw*.33, T.Y + h*.36, hw*.16, h*.05, sd*.4, 0, 7); cx.fill(); }
+    // head
+    const hr = Math.min(hw*.34, h*.17), hy0 = T.Y + hr*1.05;
+    cx.fillStyle = fur; shag(X, hy0, hr, hr, 22);
+    cx.fillStyle = '#d2aa82'; cx.beginPath(); cx.ellipse(X, hy0 + hr*.15, hr*.62, hr*.55, 0, 0, 7); cx.fill();
+    cx.fillStyle = '#1b130d'; for (const sd of [-1,1]) { cx.beginPath(); cx.arc(X + sd*hr*.25, hy0, Math.max(1.5, hr*.1), 0, 7); cx.fill(); }
+    cx.strokeStyle = '#1b130d'; cx.lineWidth = Math.max(1.5, hr*.07); cx.beginPath(); cx.arc(X, hy0 + hr*.2, hr*.28, .25, Math.PI - .25); cx.stroke();
+    cx.strokeStyle = dark; cx.lineWidth = Math.max(1.5, hr*.09); for (const sd of [-1,1]) { cx.beginPath(); cx.moveTo(X + sd*hr*.1, hy0 - hr*.2); cx.lineTo(X + sd*hr*.42, hy0 - hr*.27); cx.stroke(); }
+    cx.fillStyle = '#8bc34a'; cx.beginPath(); cx.ellipse(X + hr*.3, hy0 - hr*.95, hr*.25, hr*.1, -.5, 0, 7); cx.fill(); cx.beginPath(); cx.ellipse(X - hr*.05, hy0 - hr*1.02, hr*.22, hr*.09, .4, 0, 7); cx.fill();
+    if (o.z > 0 && o.z < 70) { cx.font = `800 ${Math.max(12, Math.round(hw*.4))}px "Baloo 2",sans-serif`; cx.textAlign = 'center'; cx.fillStyle = '#ffe07a'; cx.fillText('+50', X, T.Y - h*.06); }
     cx.globalAlpha = 1;
   }
   function drawCloud(c){
@@ -427,6 +502,8 @@ function phoneMain(){
     if (m.t === 'you') { $('dot').style.background = m.color; document.querySelector('.pad h1').style.color = m.color; }
     if (m.t === 'hit') { $('pscore').textContent = m.score; buzz(30); $('pstat').textContent = 'Streak ×' + Math.min(5, m.combo); }
     if (m.t === 'score') { $('pscore').textContent = m.score; if (!m.combo) $('pstat').textContent = 'Flying'; }
+    if (m.t === 'moss') { $('pscore').textContent = m.score; buzz([40,30,40,30,120]); $('pstat').textContent = 'Mossback bonus! +50'; }
+    if (m.t === 'crash') { $('pscore').textContent = m.score; buzz([200,60,200]); $('pstat').textContent = 'Crash! −20. Fly higher!'; }
     if (m.t === 'bump') { $('pscore').textContent = m.score; buzz([80,40,80]); $('pstat').textContent = 'Storm! −15'; }
     if (m.t === 'state') { $('startRound').classList.toggle('hide', m.state === 'play' || m.state === 'count'); if (m.state === 'end') $('pstat').textContent = 'Round over. Check the TV!'; }
   }
