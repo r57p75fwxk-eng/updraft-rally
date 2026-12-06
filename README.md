@@ -1,6 +1,6 @@
 # Updraft Rally
 
-A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch Mossback the forest giant for a bonus. Each player steers by tilting a phone (or a phone taped to a balance board).
+A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch Keevan the Sillysquatch for a bonus. Modes: Hoop Rally, Hoop Hunt, Survival, Free Fly; Versus, Co-op or Solo; high scores saved on the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
 
 ## How to play
 1. On the laptop connected to the TV, open https://r57p75fwxk-eng.github.io/updraft-rally/ in Chrome and click **Full screen**.
