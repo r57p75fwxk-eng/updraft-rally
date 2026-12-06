@@ -52,6 +52,8 @@ select option{color:#000}
 .dial b{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:var(--gold);box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .score{font-size:44px;font-weight:800;text-align:center;line-height:1}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tog{background:rgba(255,255,255,.14);color:var(--ink);border:2px solid rgba(255,255,255,.25)}
+.tog[aria-pressed=true]{background:var(--gold);color:#2a1a00;border-color:var(--gold)}
 .pad label{display:flex;flex-direction:column;gap:4px;font-size:14px}
 .pad button{width:100%}
 </style>
@@ -105,11 +107,10 @@ select option{color:#000}
     <div class="dial" id="dial"><b id="dot"></b></div>
     <p class="note" id="modeTxt" style="text-align:center">Tilt to steer. Hold level and tap Center.</p>
     <div class="grid2"><button id="center">Center</button><button class="ghost" id="startRound">Start round</button></div>
-    <div class="grid2">
-      <label>Sensitivity<select id="sens"><option value="30">Low (board)</option><option value="20" selected>Medium</option><option value="12">High</option></select></label>
-      <label>Phone turned<select id="rot"><option value="0">Normal</option><option value="90">90° right</option><option value="180">Upside down</option><option value="270">90° left</option></select></label>
-    </div>
-    <label style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" id="inv" style="min-height:24px;width:24px"> Pilot style (tip forward = climb)</label>
+    <p class="note" style="margin:4px 0 0">Plane going the wrong way? Tap until the dot follows your tilt:</p>
+    <button class="tog" id="swap" aria-pressed="false">⇄ Swap directions</button>
+    <div class="grid2"><button class="tog" id="flipx" aria-pressed="false">Flip left-right</button><button class="tog" id="flipy" aria-pressed="false">Flip up-down</button></div>
+    <label>Sensitivity<select id="sens"><option value="30">Low (balance board)</option><option value="20" selected>Medium</option><option value="12">High</option></select></label>
   </div>
   <p class="note warn" id="perr"></p>
 </div>
@@ -144,13 +145,14 @@ function tvMain(){
   const DIFF = { easy:{r:.42, v:13, gap:19, haz:.25}, normal:{r:.32, v:17, gap:16, haz:.45}, hard:{r:.24, v:22, gap:14, haz:.65} };
   const players = new Map();
   let state = 'lobby', tLeft = 90, countT = 0, objs = [], spawnZ = 0, lastRing = {x:0,y:0}, pops = [], scroll = 0, shake = 0;
-  let diff = DIFF.normal, code = '', peer = null, linkOk = false;
+  let diff = DIFF.normal, code = '', peer = null, linkOk = false, trailT = 0;
+  const clouds = Array.from({length:14}, (_, i) => ({x:(Math.random()*2-1)*7, y:.7 + Math.random()*2.2, z:10 + i*8, w:.5 + Math.random()*.6, seed:Math.random()*9}));
 
   function addPlayer(id, name, kind, conn){
     if (players.has(id)) { const p = players.get(id); p.conn = conn || p.conn; p.name = name || p.name; return p; }
     const used = new Set([...players.values()].map(p => p.color));
     const color = COLORS.find(c => !used.has(c)) || COLORS[players.size % COLORS.length];
-    const p = { id, name: (name||'Pilot').slice(0,12), kind, conn, color, x:(players.size%3-1)*.8, y:0, tx:0, ty:0, vx:0, score:0, combo:0, hits:0, bumps:0, wob:0, last:performance.now() };
+    const p = { id, name: (name||'Pilot').slice(0,12), kind, conn, color, x:(players.size%3-1)*.8, y:0, tx:0, ty:0, vx:0, vy:0, score:0, combo:0, hits:0, bumps:0, wob:0, last:performance.now() };
     p.tx = p.x; players.set(id, p); renderLobby(); beep(660,.15); return p;
   }
   function send(p, m){ if (p.conn && p.conn.open) { try{ p.conn.send(m); }catch(e){} } }
@@ -246,8 +248,8 @@ function tvMain(){
     for (const [id,p] of players) {
       const k = KB[id];
       if (k) { const sp = 2.2*dt; if (keys.has(k.lf)) p.tx -= sp*XR/1.2; if (keys.has(k.rt)) p.tx += sp*XR/1.2; if (keys.has(k.up)) p.ty += sp*YR/1.2; if (keys.has(k.dn)) p.ty -= sp*YR/1.2; p.tx = clamp(p.tx,-XR,XR); p.ty = clamp(p.ty,-YR,YR); }
-      const ox = p.x; p.x += (p.tx - p.x) * Math.min(1, dt*5); p.y += (p.ty - p.y) * Math.min(1, dt*5);
-      p.vx += ((p.x - ox)/Math.max(dt,.001) - p.vx) * Math.min(1, dt*8); p.wob = Math.max(0, p.wob - dt*2);
+      const ox = p.x, oy = p.y; p.x += (p.tx - p.x) * Math.min(1, dt*5); p.y += (p.ty - p.y) * Math.min(1, dt*5);
+      p.vx += ((p.x - ox)/Math.max(dt,.001) - p.vx) * Math.min(1, dt*8); p.vy += ((p.y - oy)/Math.max(dt,.001) - p.vy) * Math.min(1, dt*8); p.wob = Math.max(0, p.wob - dt*2);
     }
     shake = Math.max(0, shake - dt*3);
     if (state === 'count') { countT -= dt; const n = Math.ceil(countT); const t = n > 0 ? String(n) : 'Fly!'; if ($('big').textContent !== t) { $('big').textContent = t; beep(n > 0 ? 440 : 880, .18); } if (countT <= -0.4) setState('play'); }
@@ -261,6 +263,14 @@ function tvMain(){
       if (!o.done && pz > 0 && o.z <= 0 && state === 'play') { o.done = true; o.k === 'ring' ? passRing(o) : passStorm(o); }
     }
     objs = objs.filter(o => o.z > -3);
+    for (const c of clouds) { c.z -= v*dt*.6; if (c.z < -3) { c.z = 110 + Math.random()*10; c.x = (Math.random()*2-1)*7; c.y = .7 + Math.random()*2.2; } }
+    trailT += dt;
+    for (const p of players.values()) {
+      p.tr = p.tr || [[], []];
+      if (trailT > .03) { const b = clamp(-p.vx*.22, -.7, .7), h = .47; p.tr[0].push({x:p.x + h*Math.cos(b), y:p.y - .04 - h*Math.sin(b), z:0}); p.tr[1].push({x:p.x - h*Math.cos(b), y:p.y - .04 + h*Math.sin(b), z:0}); }
+      for (const side of p.tr) { for (const q of side) q.z -= v*dt*.25; while (side.length > 14) side.shift(); }
+    }
+    if (trailT > .03) trailT = 0;
     for (const q of pops) { q.t -= dt; q.y += dt*.4; } pops = pops.filter(q => q.t > 0);
   }
   function passRing(o){
@@ -301,10 +311,13 @@ function tvMain(){
     cx.fillStyle = '#167a63'; cx.fillRect(-20, H*.52, W+40, H);
     for (let z = 8 - scroll; z < 120; z += 8) { const a = proj(0, -GROUND, z), b = proj(0, -GROUND, z+4); if (a.Y > H*.52) { cx.fillStyle = '#1b8c70'; cx.fillRect(-20, Math.max(H*.52,b.Y), W+40, a.Y - Math.max(H*.52,b.Y)); } }
     const hz = cx.createLinearGradient(0,H*.5,0,H*.62); hz.addColorStop(0,'rgba(255,201,133,.8)'); hz.addColorStop(1,'rgba(255,201,133,0)'); cx.fillStyle = hz; cx.fillRect(-20,H*.5,W+40,H*.12);
+    for (const c of [...clouds].sort((a,b) => b.z - a.z)) drawCloud(c);
     // objects far to near
     for (const o of [...objs].sort((a,b) => b.z - a.z)) { if (o.z < -.5 || o.z > 100) continue; o.k === 'ring' ? drawRing(o) : drawStorm(o, t); }
-    // planes
-    for (const p of ps) drawPlane(p, t);
+    // vapour trails, then planes
+    cx.lineCap = 'round';
+    for (const p of ps) for (const side of (p.tr || [])) for (let i = 1; i < side.length; i++) { const A = proj(side[i-1].x, side[i-1].y, side[i-1].z), B = proj(side[i].x, side[i].y, side[i].z); cx.strokeStyle = `rgba(255,255,255,${(i/side.length*.45).toFixed(3)})`; cx.lineWidth = Math.max(1, H*.006*A.s); cx.beginPath(); cx.moveTo(A.X, A.Y); cx.lineTo(B.X, B.Y); cx.stroke(); }
+    for (const p of [...ps].sort((a,b) => b.y - a.y)) drawPlane(p, t);
     for (const q of pops) { const P = proj(q.x, q.y, 0); cx.globalAlpha = Math.min(1, q.t*2); cx.font = `800 ${Math.round(H*.05)}px "Baloo 2",sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 6; cx.strokeStyle = 'rgba(10,16,40,.7)'; cx.strokeText(q.txt, P.X, P.Y); cx.fillStyle = q.color; cx.fillText(q.txt, P.X, P.Y); cx.globalAlpha = 1; }
     cx.restore();
   }
@@ -313,7 +326,9 @@ function tvMain(){
     cx.globalAlpha = a * (o.z < 0 ? .4 : 1);
     cx.lineWidth = Math.max(2, R*.16);
     cx.strokeStyle = 'rgba(80,40,0,.35)'; cx.beginPath(); cx.ellipse(P.X+R*.05, P.Y+R*.08, R, R, 0, 0, 7); cx.stroke();
-    cx.strokeStyle = '#ffc93c'; cx.beginPath(); cx.ellipse(P.X, P.Y, R, R, 0, 0, 7); cx.stroke();
+    if (o.z < 45 && o.z > 0) { cx.shadowColor = 'rgba(255,214,90,.8)'; cx.shadowBlur = R*.35; }
+    const rg = cx.createLinearGradient(P.X, P.Y - R, P.X, P.Y + R); rg.addColorStop(0,'#ffe07a'); rg.addColorStop(.5,'#ffbf2e'); rg.addColorStop(1,'#d98a12');
+    cx.strokeStyle = rg; cx.beginPath(); cx.ellipse(P.X, P.Y, R, R, 0, 0, 7); cx.stroke(); cx.shadowBlur = 0;
     cx.lineWidth = Math.max(1, R*.05); cx.strokeStyle = '#fff3c4'; cx.beginPath(); cx.arc(P.X, P.Y, R*1.02, Math.PI*1.05, Math.PI*1.6); cx.stroke();
     cx.globalAlpha = 1;
   }
@@ -326,23 +341,49 @@ function tvMain(){
     if (Math.sin(t*9 + o.x*5) > .6) { cx.strokeStyle = '#ffe14d'; cx.lineWidth = Math.max(2, R*.08); cx.beginPath(); cx.moveTo(P.X, P.Y+.4*R); cx.lineTo(P.X-.15*R, P.Y+.8*R); cx.lineTo(P.X+.1*R, P.Y+.8*R); cx.lineTo(P.X-.05*R, P.Y+1.2*R); cx.stroke(); }
     cx.globalAlpha = 1;
   }
+  function drawCloud(c){
+    if (c.z > 105) return;
+    const P = proj(c.x, c.y, Math.max(c.z, .1)), R = c.w*S*P.s*.5, a = Math.min(1, (105 - c.z)/30) * clamp((c.z - 3)/14, 0, 1) * .8; if (a <= 0) return;
+    cx.globalAlpha = a;
+    for (const [dx,dy,r,col] of [[-.9,.15,.55,'#e9c6c9'],[.9,.15,.5,'#e9c6c9'],[-.4,-.15,.7,'#fff4ec'],[.35,-.05,.65,'#fff4ec'],[0,.2,.6,'#f6dcd6']]) { cx.fillStyle = col; cx.beginPath(); cx.ellipse(P.X + dx*R, P.Y + dy*R, r*R*1.3, r*R, 0, 0, 7); cx.fill(); }
+    cx.globalAlpha = 1;
+  }
   function drawPlane(p, t){
-    const P = proj(p.x, p.y, 0), k = H*.075, bank = clamp(-p.vx*.22, -.7, .7) + Math.sin(t*20)*p.wob*.3;
-    cx.save(); cx.translate(P.X, P.Y + Math.sin(t*2 + p.x)*3); cx.rotate(bank);
-    cx.fillStyle = 'rgba(0,0,0,.18)'; cx.beginPath(); cx.ellipse(0, k*1.5, k*1.4, k*.18, 0, 0, 7); cx.fill();
-    cx.fillStyle = p.color; // wings
-    cx.beginPath(); cx.roundRect(-k*1.6, -k*.12, k*3.2, k*.26, k*.13); cx.fill();
-    cx.fillStyle = 'rgba(255,255,255,.35)'; cx.fillRect(-k*1.55, -k*.12, k*3.1, k*.07);
-    cx.fillStyle = p.color; cx.beginPath(); cx.roundRect(-k*.6, -k*.62, k*1.2, k*.16, k*.08); cx.fill(); // tailplane
-    cx.beginPath(); cx.moveTo(-k*.08, -k*.5); cx.lineTo(0, -k*1.05); cx.lineTo(k*.08, -k*.5); cx.fill(); // fin
-    const fg = cx.createRadialGradient(-k*.12, -k*.15, k*.05, 0, 0, k*.42); fg.addColorStop(0,'#fff'); fg.addColorStop(.35,p.color); fg.addColorStop(1,'rgba(0,0,0,.45)');
-    cx.fillStyle = fg; cx.beginPath(); cx.arc(0, 0, k*.4, 0, 7); cx.fill(); // fuselage tail-on
-    cx.fillStyle = '#20304f'; cx.beginPath(); cx.arc(0, -k*.18, k*.16, Math.PI, 0); cx.fill(); // pilot head
-    cx.fillStyle = 'rgba(255,255,255,.25)'; cx.beginPath(); cx.ellipse(0, 0, k*.6, k*.6*Math.abs(Math.sin(t*40)), 0, 0, 7); cx.fill(); // prop blur
+    const P = proj(p.x, p.y, 0), k = H*.1, bank = clamp(-p.vx*.22, -.7, .7) + Math.sin(t*20)*p.wob*.3, td = clamp(p.vy*.12, -.25, .25)*k;
+    cx.save(); cx.translate(P.X, P.Y + Math.sin(t*2 + p.x)*2); cx.rotate(bank);
+    // propeller disc (seen around the fuselage)
+    const pd = cx.createRadialGradient(0, 0, k*.3, 0, 0, k*.8); pd.addColorStop(0,'rgba(255,255,255,.22)'); pd.addColorStop(1,'rgba(255,255,255,0)');
+    cx.fillStyle = pd; cx.beginPath(); cx.arc(0, 0, k*.8, 0, 7); cx.fill();
+    // wings with dihedral and taper
+    for (const sd of [-1, 1]) {
+      const wg = cx.createLinearGradient(0, -k*.2, 0, k*.14); wg.addColorStop(0,'#ffffff'); wg.addColorStop(.45,'#d9e0ea'); wg.addColorStop(1,'#7d8798');
+      cx.fillStyle = wg; cx.beginPath(); cx.moveTo(sd*k*.25, -k*.09); cx.lineTo(sd*k*1.8, -k*.22); cx.quadraticCurveTo(sd*k*1.9, -k*.16, sd*k*1.8, -k*.1); cx.lineTo(sd*k*.25, k*.15); cx.closePath(); cx.fill();
+      cx.fillStyle = p.color; cx.beginPath(); cx.moveTo(sd*k*1.45, -k*.19); cx.lineTo(sd*k*1.8, -k*.22); cx.quadraticCurveTo(sd*k*1.9, -k*.16, sd*k*1.8, -k*.1); cx.lineTo(sd*k*1.45, -k*.05); cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(40,50,70,.35)'; cx.lineWidth = Math.max(1, k*.015); cx.beginPath(); cx.moveTo(sd*k*.9, -k*.08); cx.lineTo(sd*k*1.4, -k*.13); cx.stroke(); // aileron line
+    }
+    // fuselage (rear view) with livery band
+    const fg = cx.createRadialGradient(-k*.1, -k*.14, k*.04, 0, 0, k*.36); fg.addColorStop(0,'#ffffff'); fg.addColorStop(.6,'#cfd7e2'); fg.addColorStop(1,'#5f6b7e');
+    cx.fillStyle = fg; cx.beginPath(); cx.ellipse(0, 0, k*.3, k*.34, 0, 0, 7); cx.fill();
+    cx.strokeStyle = p.color; cx.lineWidth = k*.07; cx.beginPath(); cx.ellipse(0, 0, k*.27, k*.31, 0, Math.PI*.15, Math.PI*.85); cx.stroke();
+    // canopy
+    const cg = cx.createLinearGradient(0, -k*.48, 0, -k*.22); cg.addColorStop(0,'#8fb6e8'); cg.addColorStop(1,'#16233d');
+    cx.fillStyle = cg; cx.beginPath(); cx.ellipse(0, -k*.27, k*.16, k*.17, 0, Math.PI, 0); cx.fill();
+    cx.strokeStyle = 'rgba(255,255,255,.7)'; cx.lineWidth = Math.max(1, k*.02); cx.beginPath(); cx.arc(0, -k*.27, k*.12, Math.PI*1.15, Math.PI*1.45); cx.stroke();
+    // tail cone, stabiliser, fin (tail moves with pitch)
+    cx.translate(0, td);
+    cx.fillStyle = '#aeb8c6'; cx.beginPath(); cx.ellipse(0, -k*.1, k*.12, k*.13, 0, 0, 7); cx.fill();
+    for (const sd of [-1, 1]) { cx.fillStyle = '#e6ebf2'; cx.beginPath(); cx.moveTo(sd*k*.08, -k*.16); cx.lineTo(sd*k*.72, -k*.24); cx.lineTo(sd*k*.72, -k*.16); cx.lineTo(sd*k*.08, -k*.07); cx.closePath(); cx.fill(); }
+    cx.fillStyle = p.color; cx.beginPath(); cx.moveTo(-k*.08, -k*.14); cx.lineTo(-k*.045, -k*.95); cx.quadraticCurveTo(0, -k*1.02, k*.045, -k*.95); cx.lineTo(k*.08, -k*.14); cx.closePath(); cx.fill();
+    cx.fillStyle = 'rgba(255,255,255,.85)'; cx.fillRect(-k*.045, -k*.62, k*.09, k*.07);
+    // lights: red left tip, green right tip, white tail strobe
+    const glow = (x, y, c, r) => { const g = cx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)'); cx.fillStyle = g; cx.beginPath(); cx.arc(x, y, r, 0, 7); cx.fill(); };
+    cx.translate(0, -td);
+    glow(-k*1.84, -k*.16, 'rgba(255,60,60,.95)', k*.12); glow(k*1.84, -k*.16, 'rgba(60,255,120,.95)', k*.12);
+    if ((t*1.3 + p.x) % 1 < .12) glow(0, -k*1.0 + td, 'rgba(255,255,255,1)', k*.2);
     cx.restore();
     cx.font = `700 ${Math.round(H*.028)}px "Baloo 2",sans-serif`; cx.textAlign = 'center';
-    const w = cx.measureText(p.name).width + 18; cx.fillStyle = 'rgba(10,16,40,.6)'; cx.beginPath(); cx.roundRect(P.X - w/2, P.Y - k*1.55, w, H*.04, H*.02); cx.fill();
-    cx.fillStyle = p.color; cx.fillText(p.name, P.X, P.Y - k*1.55 + H*.03);
+    const w = cx.measureText(p.name).width + 18; cx.fillStyle = 'rgba(10,16,40,.6)'; cx.beginPath(); cx.roundRect(P.X - w/2, P.Y - k*1.6, w, H*.04, H*.02); cx.fill();
+    cx.fillStyle = p.color; cx.fillText(p.name, P.X, P.Y - k*1.6 + H*.03);
   }
 
   renderLobby(); startPeer(); requestAnimationFrame(frame);
@@ -354,9 +395,9 @@ function phoneMain(){
   $('lobby').classList.add('hide'); $('hud').classList.add('hide'); $('sky').classList.add('hide'); $('pad').classList.remove('hide');
   document.body.style.overflow = 'auto';
   $('pname').value = store.get('ur-name') || ''; $('pcode').value = (Q.get('join') || '').toUpperCase();
-  $('sens').value = store.get('ur-sens') || '20'; $('rot').value = store.get('ur-rot') || '0'; $('inv').checked = store.get('ur-inv') === '1';
-  for (const id of ['sens','rot']) $(id).onchange = e => store.set('ur-' + id, e.target.value);
-  $('inv').onchange = e => store.set('ur-inv', e.target.checked ? '1' : '0');
+  $('sens').value = store.get('ur-sens') || '20'; $('sens').onchange = e => store.set('ur-sens', e.target.value);
+  const on = id => $(id).getAttribute('aria-pressed') === 'true';
+  for (const id of ['swap','flipx','flipy']) { $(id).setAttribute('aria-pressed', store.get('ur-' + id) === '1'); $(id).onclick = () => { const v = !on(id); $(id).setAttribute('aria-pressed', v); store.set('ur-' + id, v ? '1' : '0'); }; }
   let peer = null, conn = null, raw = null, base = {b:0, g:0}, out = {x:0, y:0}, gotMotion = false, touch = null, wantCenter = true;
 
   $('joinBtn').onclick = async () => {
@@ -403,10 +444,10 @@ function phoneMain(){
     let x = 0, y = 0;
     if (touch) { x = touch.x; y = touch.y; }
     else if (raw) {
-      const max = +$('sens').value; let gx = (raw.g - base.g)/max, gy = (raw.b - base.b)/max;
-      if ($('inv').checked) gy = -gy;
-      const a = ((+$('rot').value + ((screen.orientation && screen.orientation.angle) || 0)) % 360) * Math.PI/180;
-      x = gx*Math.cos(a) + gy*Math.sin(a); y = -gx*Math.sin(a) + gy*Math.cos(a);
+      const max = +$('sens').value; x = (raw.g - base.g)/max; y = (raw.b - base.b)/max;
+      if (on('swap')) [x, y] = [y, x];
+      if (on('flipx')) x = -x;
+      if (on('flipy')) y = -y;
     }
     x = Math.max(-1, Math.min(1, x)); y = Math.max(-1, Math.min(1, y));
     out.x += (x - out.x)*.45; out.y += (y - out.y)*.45;
