@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Updraft Rally</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, family couch game; big, readable from across the room
+   IDEA: a sunset air rally with hoops strung across the sky
+   PICTURE: the canvas itself, full screen, planes seen from behind
+   COLOUR and TYPE: dusk blue to apricot sky, teal hills, gold hoops; Baloo 2
+   LAYOUT: TV = full-bleed canvas + HUD chips; phone = one calm column */
+:root{color-scheme:dark;--ink:#fff8ee;--deep:#14204a;--gold:#ffc93c;--teal:#1f8a86}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--deep);color:var(--ink);font:17px/1.4 "Baloo 2",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+canvas#sky{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;inset:0;pointer-events:none}
+.chips{position:absolute;top:max(14px,env(safe-area-inset-top));left:16px;right:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.chip{background:rgba(10,16,40,.62);border-radius:16px;padding:6px 16px 6px 10px;display:flex;align-items:center;gap:10px;font-weight:700;font-size:clamp(16px,2.2vw,30px);backdrop-filter:blur(6px)}
+.chip i{width:.9em;height:.9em;border-radius:50%;display:inline-block}
+.chip small{font-size:.6em;opacity:.8;font-weight:500}
+.timer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:min(60vw,700px);height:12px;border-radius:6px;background:rgba(10,16,40,.5);overflow:hidden}
+.timer b{display:block;height:100%;background:var(--gold);width:100%}
+.big{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:clamp(60px,14vw,220px);text-shadow:0 6px 0 rgba(0,0,0,.25)}
+.panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(940px,92vw);max-height:90vh;overflow:auto;background:rgba(12,20,52,.86);border-radius:28px;padding:clamp(18px,3vw,36px);display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;backdrop-filter:blur(10px);box-shadow:0 30px 80px rgba(0,0,0,.4)}
+.panel h1{font-size:clamp(34px,5vw,58px);line-height:1;margin:0 0 6px;font-weight:800;color:var(--gold)}
+.panel p{margin:6px 0}
+.qr{background:#fff;border-radius:18px;padding:12px;display:grid;place-items:center;aspect-ratio:1}
+.qr svg{width:100%;height:auto}
+.code{font-size:clamp(28px,4vw,46px);font-weight:800;letter-spacing:.12em;color:var(--gold);text-align:center;margin-top:8px}
+.list{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.row{display:flex;gap:10px;align-items:center;font-size:20px;font-weight:700}
+.row i{width:18px;height:18px;border-radius:50%}
+.row span{margin-left:auto;font-weight:500;opacity:.85}
+button,select,input{font:inherit;font-size:18px;border-radius:14px;border:0;min-height:48px;padding:0 18px}
+button{background:var(--gold);color:#2a1a00;font-weight:800;cursor:pointer}
+button.ghost{background:rgba(255,255,255,.14);color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+select,input{background:rgba(255,255,255,.12);color:var(--ink)}
+select option{color:#000}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.note{font-size:14px;opacity:.8}
+.warn{color:#ffb4a8}
+.hide{display:none!important}
+@media(max-width:700px){.panel{grid-template-columns:1fr}}
+/* phone controller */
+.pad{position:fixed;inset:0;overflow:auto;padding:max(18px,env(safe-area-inset-top)) 18px 24px;display:flex;flex-direction:column;gap:14px;background:linear-gradient(#1d3b8a,#14204a 60%)}
+.pad h1{margin:0;font-size:32px;line-height:1;color:var(--gold)}
+.dial{position:relative;width:min(72vw,300px);aspect-ratio:1;margin:4px auto;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.14) 0 30%,rgba(255,255,255,.06) 31%);border:3px solid rgba(255,255,255,.3);touch-action:none}
+.dial b{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:var(--gold);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.score{font-size:44px;font-weight:800;text-align:center;line-height:1}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pad label{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.pad button{width:100%}
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div class="hud" id="hud">
+  <div class="chips" id="chips"></div>
+  <div class="timer hide" id="timer"><b id="tbar"></b></div>
+  <div class="big hide" id="big"></div>
+</div>
+
+<div class="panel" id="lobby">
+  <div>
+    <h1>Updraft Rally</h1>
+    <p>Fly through the gold hoops, dodge the storm clouds. Every pilot steers by tilting a phone, or a phone taped to a balance board.</p>
+    <div class="list" id="plist"><div class="note">No pilots yet. Scan the code with a phone, or press an arrow key or W A S D to fly with the keyboard.</div></div>
+    <label class="note">Difficulty
+      <select id="diff"><option value="easy">Easy: big hoops, slower (balance boards)</option><option value="normal" selected>Normal</option><option value="hard">Hard: small hoops, fast</option></select>
+    </label>
+    <div class="btns">
+      <button id="go">Start 90-second round</button>
+      <button class="ghost" id="fs">Full screen</button>
+    </div>
+    <p class="note">Tip: everyone hits the same hoop = team bonus.</p>
+  </div>
+  <div>
+    <div class="qr" id="qr"><span style="color:#14204a">Connecting…</span></div>
+    <div class="code" id="code">····</div>
+    <p class="note" id="joinTxt">Phones: scan the code, or open this page on the phone and type the code.</p>
+  </div>
+</div>
+
+<div class="panel hide" id="results">
+  <div><h1 id="rTitle">Round over</h1><div class="list" id="rlist"></div>
+    <div class="btns"><button id="again">Fly again</button><button class="ghost" id="toLobby">Back to lobby</button></div></div>
+  <div class="note"><p>Hoop = 10 points × your streak (up to ×5).</p><p>Storm cloud = −15 and resets your streak.</p><p>Team hoop (everyone through) = +5 each.</p></div>
+</div>
+
+<div class="pad hide" id="pad">
+  <h1>Updraft pilot</h1>
+  <div id="joinBox">
+    <label>Your name<input id="pname" maxlength="12" autocomplete="off"></label>
+    <label style="margin-top:8px">Game code<input id="pcode" maxlength="4" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.15em"></label>
+    <div class="btns"><button id="joinBtn">Join and turn on tilt</button></div>
+    <p class="note">On iPhone, tap Allow when it asks about motion.</p>
+  </div>
+  <div id="flyBox" class="hide">
+    <div class="score" id="pscore">0</div>
+    <div class="note" style="text-align:center" id="pstat">Connected</div>
+    <div class="dial" id="dial"><b id="dot"></b></div>
+    <p class="note" id="modeTxt" style="text-align:center">Tilt to steer. Hold level and tap Center.</p>
+    <div class="grid2"><button id="center">Center</button><button class="ghost" id="startRound">Start round</button></div>
+    <div class="grid2">
+      <label>Sensitivity<select id="sens"><option value="30">Low (board)</option><option value="20" selected>Medium</option><option value="12">High</option></select></label>
+      <label>Phone turned<select id="rot"><option value="0">Normal</option><option value="90">90° right</option><option value="180">Upside down</option><option value="270">90° left</option></select></label>
+    </div>
+    <label style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" id="inv" style="min-height:24px;width:24px"> Pilot style (tip forward = climb)</label>
+  </div>
+  <p class="note warn" id="perr"></p>
+</div>
+
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
+<script>
+{
+const Q = new URLSearchParams(location.search);
+const PREFIX = 'updraft-rally-v1-';
+const COLORS = ['#ff5a4e','#2ec4b6','#ffd23f','#b388ff','#ff8fd0','#8be36b'];
+const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = { get(k){ try{return localStorage.getItem(k)}catch(e){return null} }, set(k,v){ try{localStorage.setItem(k,v)}catch(e){} } };
+const isPhone = Q.has('join') || Q.get('mode') === 'pad';
+
+/* ---------------- sound ---------------- */
+let actx = null;
+function beep(f, d, type, vol){ try{ actx = actx || new (window.AudioContext||window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.type = type||'sine'; o.frequency.value = f; g.gain.setValueAtTime(vol||.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + d); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + d); }catch(e){} }
+
+if (isPhone) phoneMain(); else tvMain();
+
+/* ================= TV / HOST ================= */
+function tvMain(){
+  const cv = $('sky'), cx = cv.getContext('2d');
+  let W = 0, H = 0, S = 0, DPR = 1;
+  function size(){ DPR = Math.min(2, window.devicePixelRatio||1); W = innerWidth; H = innerHeight; cv.width = W*DPR; cv.height = H*DPR; cx.setTransform(DPR,0,0,DPR,0,0); S = H*0.36; }
+  const ro = new ResizeObserver(size); ro.observe(document.body); size();
+
+  const F = 6, XR = 1.7, YR = 0.85, GROUND = 1.45;
+  const DIFF = { easy:{r:.42, v:13, gap:19, haz:.25}, normal:{r:.32, v:17, gap:16, haz:.45}, hard:{r:.24, v:22, gap:14, haz:.65} };
+  const players = new Map();
+  let state = 'lobby', tLeft = 90, countT = 0, objs = [], spawnZ = 0, lastRing = {x:0,y:0}, pops = [], scroll = 0, shake = 0;
+  let diff = DIFF.normal, code = '', peer = null, linkOk = false;
+
+  function addPlayer(id, name, kind, conn){
+    if (players.has(id)) { const p = players.get(id); p.conn = conn || p.conn; p.name = name || p.name; return p; }
+    const used = new Set([...players.values()].map(p => p.color));
+    const color = COLORS.find(c => !used.has(c)) || COLORS[players.size % COLORS.length];
+    const p = { id, name: (name||'Pilot').slice(0,12), kind, conn, color, x:(players.size%3-1)*.8, y:0, tx:0, ty:0, vx:0, score:0, combo:0, hits:0, bumps:0, wob:0, last:performance.now() };
+    p.tx = p.x; players.set(id, p); renderLobby(); beep(660,.15); return p;
+  }
+  function send(p, m){ if (p.conn && p.conn.open) { try{ p.conn.send(m); }catch(e){} } }
+
+  /* --- phone link --- */
+  function makeCode(){ const A = 'ABCDEFGHJKMNPQRSTUVWXYZ'; return Array.from({length:4}, () => A[Math.floor(Math.random()*A.length)]).join(''); }
+  function startPeer(){
+    if (!window.Peer) { linkFail('Phone link library did not load.'); return; }
+    code = makeCode();
+    try { peer = new Peer(PREFIX + code, peerOpts()); } catch(e) { linkFail('Phone link is not available here.'); return; }
+    peer.on('open', () => { linkOk = true; showJoin(); });
+    setTimeout(() => { if (!linkOk) linkFail('Phone link could not reach the internet from this page. Keyboard play still works.'); }, 9000);
+    peer.on('error', e => { if (e.type === 'unavailable-id') { peer.destroy(); startPeer(); } else if (!linkOk) linkFail('Phone link is not available on this page (' + e.type + '). Keyboard play still works.'); });
+    peer.on('disconnected', () => { setTimeout(() => { try{ peer.reconnect(); }catch(e){} }, 1500); });
+    peer.on('connection', conn => {
+      conn.on('data', m => onMsg(conn, m));
+      conn.on('close', () => { const p = players.get(conn.peer); if (p && p.conn === conn) { if (state === 'lobby') players.delete(conn.peer); else { p.conn = null; p.name += ' (lost)'; } renderLobby(); } });
+    });
+  }
+  function linkFail(msg){ $('qr').innerHTML = '<span style="color:#14204a;padding:10px;text-align:center">Phones can connect on the hosted copy of this game.</span>'; $('code').textContent = '—'; $('joinTxt').textContent = msg; $('joinTxt').classList.add('warn'); }
+  function showJoin(){
+    const url = location.origin + location.pathname + '?join=' + code + (Q.get('peerhost') ? '&peerhost=' + Q.get('peerhost') : '');
+    $('code').textContent = code;
+    try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); $('qr').innerHTML = qr.createSvgTag({cellSize:6, margin:2, scalable:true}); } catch(e) { $('qr').textContent = url; }
+    $('joinTxt').textContent = 'Phones: scan the code with the camera, or open ' + location.host + location.pathname + ' and type the code.';
+  }
+  function onMsg(conn, m){
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'hi') { const p = addPlayer(conn.peer, String(m.name||'Pilot').slice(0,12), 'phone', conn); send(p, {t:'you', color:p.color, state}); }
+    const p = players.get(conn.peer); if (!p) return;
+    if (m.t === 'tilt') { p.tx = clamp(+m.x||0, -1, 1) * XR; p.ty = clamp(+m.y||0, -1, 1) * YR; p.last = performance.now(); }
+    if (m.t === 'start' && (state === 'lobby' || state === 'end')) startRound();
+  }
+
+  /* --- keyboard pilots --- */
+  const keys = new Set();
+  const KB = { k1:{up:'ArrowUp',dn:'ArrowDown',lf:'ArrowLeft',rt:'ArrowRight',name:'Arrows'}, k2:{up:'KeyW',dn:'KeyS',lf:'KeyA',rt:'KeyD',name:'WASD'} };
+  addEventListener('keydown', e => {
+    keys.add(e.code);
+    for (const [id,k] of Object.entries(KB)) if ([k.up,k.dn,k.lf,k.rt].includes(e.code) && !players.has(id)) addPlayer(id, k.name, 'keys');
+    if ((e.code === 'Enter' || e.code === 'Space') && (state === 'lobby' || state === 'end') && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); startRound(); }
+    if (e.code.startsWith('Arrow')) e.preventDefault();
+  });
+  addEventListener('keyup', e => keys.delete(e.code));
+
+  /* --- UI --- */
+  function renderLobby(){
+    const ps = [...players.values()];
+    $('plist').innerHTML = ps.length ? ps.map(p => `<div class="row"><i style="background:${p.color}"></i>${esc(p.name)}<span>${p.kind === 'phone' ? 'phone' : 'keyboard'}</span></div>`).join('') : $('plist').innerHTML;
+    $('chips').innerHTML = ps.map(p => `<div class="chip"><i style="background:${p.color}"></i>${esc(p.name)} ${p.score}${p.combo > 1 ? ` <small>×${Math.min(5,p.combo)}</small>` : ''}</div>`).join('');
+  }
+  $('diff').onchange = e => diff = DIFF[e.target.value];
+  $('go').onclick = () => startRound();
+  $('again').onclick = () => startRound();
+  $('toLobby').onclick = () => setState('lobby');
+  $('fs').onclick = () => { try{ document.documentElement.requestFullscreen().catch(()=>{}); }catch(e){} };
+  function setState(s){
+    state = s; $('lobby').classList.toggle('hide', s !== 'lobby'); $('results').classList.toggle('hide', s !== 'end');
+    $('timer').classList.toggle('hide', s !== 'play'); $('big').classList.toggle('hide', s !== 'count');
+    for (const p of players.values()) send(p, {t:'state', state:s});
+    if (s === 'lobby') { objs = []; renderLobby(); }
+  }
+  function startRound(){
+    if (!players.size) { $('plist').innerHTML = '<div class="note warn">Add a pilot first: scan the code with a phone, or press an arrow key.</div>'; return; }
+    diff = DIFF[$('diff').value]; objs = []; pops = []; spawnZ = 10; lastRing = {x:0,y:0}; tLeft = 90; countT = 3.99;
+    for (const p of players.values()) { p.score = 0; p.combo = 0; p.hits = 0; p.bumps = 0; send(p, {t:'score', score:0, combo:0}); }
+    renderLobby(); setState('count'); beep(440,.2);
+  }
+  function endRound(){
+    setState('end'); beep(523,.2); setTimeout(() => beep(784,.4), 180);
+    const ps = [...players.values()].sort((a,b) => b.score - a.score);
+    $('rTitle').textContent = ps.length > 1 ? ps[0].name + ' wins!' : 'Round over';
+    $('rlist').innerHTML = ps.map((p,i) => `<div class="row"><i style="background:${p.color}"></i>${i+1}. ${esc(p.name)}<span>${p.score} pts · ${p.hits} hoops · ${p.bumps} storms</span></div>`).join('');
+  }
+
+  /* --- course --- */
+  function spawn(){
+    const r = diff.r, nx = clamp(lastRing.x + (Math.random()*2-1)*1.1, -XR+.25, XR-.25), ny = clamp(lastRing.y + (Math.random()*2-1)*.7, -YR+.2, YR-.2);
+    objs.push({k:'ring', x:nx, y:ny, z:spawnZ, r, done:false}); lastRing = {x:nx, y:ny};
+    if (Math.random() < diff.haz) { let hx, hy, n = 0; do { hx = (Math.random()*2-1)*XR; hy = (Math.random()*2-1)*YR; n++; } while (Math.hypot(hx-nx, hy-ny) < 1 && n < 20); objs.push({k:'storm', x:hx, y:hy, z:spawnZ + diff.gap/2, r:.3, done:false}); }
+    spawnZ += diff.gap;
+  }
+  function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+  function pop(p, txt){ pops.push({x:p.x, y:p.y + .25, txt, color:p.color, t:1.2}); }
+
+  /* --- loop --- */
+  let last = performance.now();
+  function frame(now){
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    update(dt); draw(now/1000); requestAnimationFrame(frame);
+  }
+  function update(dt){
+    for (const [id,p] of players) {
+      const k = KB[id];
+      if (k) { const sp = 2.2*dt; if (keys.has(k.lf)) p.tx -= sp*XR/1.2; if (keys.has(k.rt)) p.tx += sp*XR/1.2; if (keys.has(k.up)) p.ty += sp*YR/1.2; if (keys.has(k.dn)) p.ty -= sp*YR/1.2; p.tx = clamp(p.tx,-XR,XR); p.ty = clamp(p.ty,-YR,YR); }
+      const ox = p.x; p.x += (p.tx - p.x) * Math.min(1, dt*5); p.y += (p.ty - p.y) * Math.min(1, dt*5);
+      p.vx += ((p.x - ox)/Math.max(dt,.001) - p.vx) * Math.min(1, dt*8); p.wob = Math.max(0, p.wob - dt*2);
+    }
+    shake = Math.max(0, shake - dt*3);
+    if (state === 'count') { countT -= dt; const n = Math.ceil(countT); const t = n > 0 ? String(n) : 'Fly!'; if ($('big').textContent !== t) { $('big').textContent = t; beep(n > 0 ? 440 : 880, .18); } if (countT <= -0.4) setState('play'); }
+    const flying = state === 'play' || state === 'count';
+    const v = diff.v * (state === 'play' ? 1 + .35 * (1 - tLeft/90) : state === 'count' ? .5 : .35);
+    scroll = (scroll + v*dt) % 8;
+    if (state === 'play') { tLeft -= dt; $('tbar').style.width = Math.max(0, tLeft/90*100) + '%'; if (tLeft <= 0) { endRound(); } }
+    if (flying) { while (spawnZ < 110) spawn(); spawnZ -= v*dt; }
+    for (const o of objs) {
+      const pz = o.z; o.z -= v*dt;
+      if (!o.done && pz > 0 && o.z <= 0 && state === 'play') { o.done = true; o.k === 'ring' ? passRing(o) : passStorm(o); }
+    }
+    objs = objs.filter(o => o.z > -3);
+    for (const q of pops) { q.t -= dt; q.y += dt*.4; } pops = pops.filter(q => q.t > 0);
+  }
+  function passRing(o){
+    const ps = [...players.values()]; let n = 0;
+    for (const p of ps) {
+      if (Math.hypot(p.x - o.x, p.y - o.y) <= o.r) { n++; p.combo++; p.hits++; const g = 10*Math.min(5,p.combo); p.score += g; pop(p, '+' + g); send(p, {t:'hit', score:p.score, combo:p.combo}); }
+      else if (p.combo) { p.combo = 0; send(p, {t:'score', score:p.score, combo:0}); }
+    }
+    if (n) beep(700 + n*120, .18, 'triangle');
+    if (n === ps.length && ps.length > 1) { for (const p of ps) { p.score += 5; pop(p, 'TEAM +5'); } beep(1200,.3,'triangle'); }
+    renderLobby();
+  }
+  function passStorm(o){
+    for (const p of players.values()) if (Math.hypot(p.x - o.x, p.y - o.y) <= o.r + .18) { p.score = Math.max(0, p.score - 15); p.combo = 0; p.bumps++; p.wob = 1; shake = 1; pop(p, '−15'); send(p, {t:'bump', score:p.score}); beep(110,.35,'sawtooth',.2); renderLobby(); }
+  }
+
+  /* --- drawing --- */
+  const proj = (x, y, z) => { const s = F/(z+F); return { X: W/2 + x*S*s, Y: H/2 - y*S*s, s }; };
+  function draw(t){
+    const ps = [...players.values()];
+    const avgX = ps.length ? ps.reduce((a,p) => a + p.vx, 0)/ps.length : Math.sin(t*.4)*.3;
+    cx.save();
+    if (shake) cx.translate((Math.random()-.5)*14*shake, (Math.random()-.5)*14*shake);
+    // sky
+    const g = cx.createLinearGradient(0,0,0,H*.62); g.addColorStop(0,'#1d3b8a'); g.addColorStop(.55,'#c8648a'); g.addColorStop(1,'#ffc985');
+    cx.fillStyle = g; cx.fillRect(-20,-20,W+40,H+40);
+    cx.fillStyle = 'rgba(255,240,200,.9)'; cx.beginPath(); cx.arc(W*.68, H*.47, H*.09, 0, 7); cx.fill();
+    cx.fillStyle = 'rgba(255,220,160,.25)'; cx.beginPath(); cx.arc(W*.68, H*.47, H*.16, 0, 7); cx.fill();
+    // hills, 3 layers with parallax
+    const hills = [['#7a5a9e',.12,.47,0],['#3f6f99',.09,.495,1],['#1f8a86',.06,.52,2]];
+    for (const [col, amp, base, i] of hills) {
+      cx.fillStyle = col; cx.beginPath(); cx.moveTo(-20, H);
+      const off = -avgX*(i+1)*6 + t*(i+1)*4;
+      for (let x = -20; x <= W+20; x += 16) { const u = (x + off)/W; cx.lineTo(x, H*base - H*amp*(.5 + .3*Math.sin(u*7+i*2) + .2*Math.sin(u*17+i))); }
+      cx.lineTo(W+20, H); cx.fill();
+    }
+    // ground with speed stripes
+    cx.fillStyle = '#167a63'; cx.fillRect(-20, H*.52, W+40, H);
+    for (let z = 8 - scroll; z < 120; z += 8) { const a = proj(0, -GROUND, z), b = proj(0, -GROUND, z+4); if (a.Y > H*.52) { cx.fillStyle = '#1b8c70'; cx.fillRect(-20, Math.max(H*.52,b.Y), W+40, a.Y - Math.max(H*.52,b.Y)); } }
+    const hz = cx.createLinearGradient(0,H*.5,0,H*.62); hz.addColorStop(0,'rgba(255,201,133,.8)'); hz.addColorStop(1,'rgba(255,201,133,0)'); cx.fillStyle = hz; cx.fillRect(-20,H*.5,W+40,H*.12);
+    // objects far to near
+    for (const o of [...objs].sort((a,b) => b.z - a.z)) { if (o.z < -.5 || o.z > 100) continue; o.k === 'ring' ? drawRing(o) : drawStorm(o, t); }
+    // planes
+    for (const p of ps) drawPlane(p, t);
+    for (const q of pops) { const P = proj(q.x, q.y, 0); cx.globalAlpha = Math.min(1, q.t*2); cx.font = `800 ${Math.round(H*.05)}px "Baloo 2",sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 6; cx.strokeStyle = 'rgba(10,16,40,.7)'; cx.strokeText(q.txt, P.X, P.Y); cx.fillStyle = q.color; cx.fillText(q.txt, P.X, P.Y); cx.globalAlpha = 1; }
+    cx.restore();
+  }
+  function drawRing(o){
+    const P = proj(o.x, o.y, Math.max(o.z,0)), R = o.r*S*P.s, a = Math.min(1, (100 - o.z)/25);
+    cx.globalAlpha = a * (o.z < 0 ? .4 : 1);
+    cx.lineWidth = Math.max(2, R*.16);
+    cx.strokeStyle = 'rgba(80,40,0,.35)'; cx.beginPath(); cx.ellipse(P.X+R*.05, P.Y+R*.08, R, R, 0, 0, 7); cx.stroke();
+    cx.strokeStyle = '#ffc93c'; cx.beginPath(); cx.ellipse(P.X, P.Y, R, R, 0, 0, 7); cx.stroke();
+    cx.lineWidth = Math.max(1, R*.05); cx.strokeStyle = '#fff3c4'; cx.beginPath(); cx.arc(P.X, P.Y, R*1.02, Math.PI*1.05, Math.PI*1.6); cx.stroke();
+    cx.globalAlpha = 1;
+  }
+  function drawStorm(o, t){
+    const P = proj(o.x, o.y, Math.max(o.z,0)), R = (o.r+.08)*S*P.s;
+    cx.globalAlpha = Math.min(1, (100 - o.z)/25);
+    cx.fillStyle = '#3b3557';
+    for (const [dx,dy,r] of [[-.5,.1,.55],[0,-.15,.7],[.5,.1,.5],[0,.25,.5]]) { cx.beginPath(); cx.arc(P.X+dx*R, P.Y+dy*R, r*R, 0, 7); cx.fill(); }
+    cx.fillStyle = '#57507a'; cx.beginPath(); cx.arc(P.X-.1*R, P.Y-.3*R, .4*R, 0, 7); cx.fill();
+    if (Math.sin(t*9 + o.x*5) > .6) { cx.strokeStyle = '#ffe14d'; cx.lineWidth = Math.max(2, R*.08); cx.beginPath(); cx.moveTo(P.X, P.Y+.4*R); cx.lineTo(P.X-.15*R, P.Y+.8*R); cx.lineTo(P.X+.1*R, P.Y+.8*R); cx.lineTo(P.X-.05*R, P.Y+1.2*R); cx.stroke(); }
+    cx.globalAlpha = 1;
+  }
+  function drawPlane(p, t){
+    const P = proj(p.x, p.y, 0), k = H*.075, bank = clamp(-p.vx*.22, -.7, .7) + Math.sin(t*20)*p.wob*.3;
+    cx.save(); cx.translate(P.X, P.Y + Math.sin(t*2 + p.x)*3); cx.rotate(bank);
+    cx.fillStyle = 'rgba(0,0,0,.18)'; cx.beginPath(); cx.ellipse(0, k*1.5, k*1.4, k*.18, 0, 0, 7); cx.fill();
+    cx.fillStyle = p.color; // wings
+    cx.beginPath(); cx.roundRect(-k*1.6, -k*.12, k*3.2, k*.26, k*.13); cx.fill();
+    cx.fillStyle = 'rgba(255,255,255,.35)'; cx.fillRect(-k*1.55, -k*.12, k*3.1, k*.07);
+    cx.fillStyle = p.color; cx.beginPath(); cx.roundRect(-k*.6, -k*.62, k*1.2, k*.16, k*.08); cx.fill(); // tailplane
+    cx.beginPath(); cx.moveTo(-k*.08, -k*.5); cx.lineTo(0, -k*1.05); cx.lineTo(k*.08, -k*.5); cx.fill(); // fin
+    const fg = cx.createRadialGradient(-k*.12, -k*.15, k*.05, 0, 0, k*.42); fg.addColorStop(0,'#fff'); fg.addColorStop(.35,p.color); fg.addColorStop(1,'rgba(0,0,0,.45)');
+    cx.fillStyle = fg; cx.beginPath(); cx.arc(0, 0, k*.4, 0, 7); cx.fill(); // fuselage tail-on
+    cx.fillStyle = '#20304f'; cx.beginPath(); cx.arc(0, -k*.18, k*.16, Math.PI, 0); cx.fill(); // pilot head
+    cx.fillStyle = 'rgba(255,255,255,.25)'; cx.beginPath(); cx.ellipse(0, 0, k*.6, k*.6*Math.abs(Math.sin(t*40)), 0, 0, 7); cx.fill(); // prop blur
+    cx.restore();
+    cx.font = `700 ${Math.round(H*.028)}px "Baloo 2",sans-serif`; cx.textAlign = 'center';
+    const w = cx.measureText(p.name).width + 18; cx.fillStyle = 'rgba(10,16,40,.6)'; cx.beginPath(); cx.roundRect(P.X - w/2, P.Y - k*1.55, w, H*.04, H*.02); cx.fill();
+    cx.fillStyle = p.color; cx.fillText(p.name, P.X, P.Y - k*1.55 + H*.03);
+  }
+
+  renderLobby(); startPeer(); requestAnimationFrame(frame);
+  window.__game = { players, get state(){ return state; }, startRound, objs: () => objs };
+}
+
+/* ================= PHONE CONTROLLER ================= */
+function phoneMain(){
+  $('lobby').classList.add('hide'); $('hud').classList.add('hide'); $('sky').classList.add('hide'); $('pad').classList.remove('hide');
+  document.body.style.overflow = 'auto';
+  $('pname').value = store.get('ur-name') || ''; $('pcode').value = (Q.get('join') || '').toUpperCase();
+  $('sens').value = store.get('ur-sens') || '20'; $('rot').value = store.get('ur-rot') || '0'; $('inv').checked = store.get('ur-inv') === '1';
+  for (const id of ['sens','rot']) $(id).onchange = e => store.set('ur-' + id, e.target.value);
+  $('inv').onchange = e => store.set('ur-inv', e.target.checked ? '1' : '0');
+  let peer = null, conn = null, raw = null, base = {b:0, g:0}, out = {x:0, y:0}, gotMotion = false, touch = null, wantCenter = true;
+
+  $('joinBtn').onclick = async () => {
+    const name = $('pname').value.trim() || 'Pilot', code = $('pcode').value.trim().toUpperCase();
+    if (code.length !== 4) { $('perr').textContent = 'Type the 4-letter code from the TV.'; return; }
+    store.set('ur-name', name); $('perr').textContent = '';
+    try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') $('perr').textContent = 'Motion was not allowed. You can still steer with your thumb on the circle, or reload and tap Allow.'; } } catch(e) {}
+    addEventListener('deviceorientation', onTilt);
+    setTimeout(() => { if (!gotMotion) $('modeTxt').textContent = 'No tilt sensor found here. Drag your thumb in the circle to steer.'; }, 1500);
+    connect(name, code);
+  };
+  function connect(name, code){
+    $('pstat').textContent = 'Connecting…';
+    if (!window.Peer) { $('perr').textContent = 'The link library did not load. Reload the page.'; return; }
+    if (peer) try{ peer.destroy(); }catch(e){}
+    peer = new Peer(peerOpts());
+    peer.on('open', () => {
+      conn = peer.connect(PREFIX + code, {serialization:'json'});
+      conn.on('open', () => { conn.send({t:'hi', name}); $('joinBox').classList.add('hide'); $('flyBox').classList.remove('hide'); $('pstat').textContent = 'Connected to ' + code; });
+      conn.on('data', onHost);
+      conn.on('close', () => { $('pstat').textContent = 'Lost the TV. Tap Join to reconnect.'; $('joinBox').classList.remove('hide'); });
+    });
+    peer.on('error', e => { $('perr').textContent = e.type === 'peer-unavailable' ? 'No game with code ' + code + '. Check the TV.' : 'Link problem: ' + e.type; $('joinBox').classList.remove('hide'); });
+  }
+  function onHost(m){
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'you') { $('dot').style.background = m.color; document.querySelector('.pad h1').style.color = m.color; }
+    if (m.t === 'hit') { $('pscore').textContent = m.score; buzz(30); $('pstat').textContent = 'Streak ×' + Math.min(5, m.combo); }
+    if (m.t === 'score') { $('pscore').textContent = m.score; if (!m.combo) $('pstat').textContent = 'Flying'; }
+    if (m.t === 'bump') { $('pscore').textContent = m.score; buzz([80,40,80]); $('pstat').textContent = 'Storm! −15'; }
+    if (m.t === 'state') { $('startRound').classList.toggle('hide', m.state === 'play' || m.state === 'count'); if (m.state === 'end') $('pstat').textContent = 'Round over. Check the TV!'; }
+  }
+  function buzz(p){ try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} }
+  function onTilt(e){ if (e.beta == null) return; if (!gotMotion) $('perr').textContent = ''; gotMotion = true; raw = {b:e.beta, g:e.gamma}; if (wantCenter) { base = {...raw}; wantCenter = false; } }
+  $('center').onclick = () => { wantCenter = true; touch = null; };
+  $('startRound').onclick = () => { if (conn && conn.open) conn.send({t:'start'}); };
+  const dial = $('dial');
+  const tp = e => { const r = dial.getBoundingClientRect(); touch = { x: ((e.clientX - r.left)/r.width*2 - 1)*1.25, y: -((e.clientY - r.top)/r.height*2 - 1)*1.25 }; };
+  dial.addEventListener('pointerdown', e => { dial.setPointerCapture(e.pointerId); tp(e); });
+  dial.addEventListener('pointermove', e => { if (touch) tp(e); });
+  dial.addEventListener('pointerup', () => { if (!gotMotion) touch = {x:0, y:0}; else touch = null; });
+
+  setInterval(() => {
+    let x = 0, y = 0;
+    if (touch) { x = touch.x; y = touch.y; }
+    else if (raw) {
+      const max = +$('sens').value; let gx = (raw.g - base.g)/max, gy = (raw.b - base.b)/max;
+      if ($('inv').checked) gy = -gy;
+      const a = ((+$('rot').value + ((screen.orientation && screen.orientation.angle) || 0)) % 360) * Math.PI/180;
+      x = gx*Math.cos(a) + gy*Math.sin(a); y = -gx*Math.sin(a) + gy*Math.cos(a);
+    }
+    x = Math.max(-1, Math.min(1, x)); y = Math.max(-1, Math.min(1, y));
+    out.x += (x - out.x)*.45; out.y += (y - out.y)*.45;
+    const rr = dial.clientWidth/2 - 27; $('dot').style.transform = `translate(${out.x*rr}px,${-out.y*rr}px)`;
+    if (conn && conn.open) conn.send({t:'tilt', x:+out.x.toFixed(3), y:+out.y.toFixed(3)});
+  }, 33);
+}
+}
+</script>
+</body>
+</html>

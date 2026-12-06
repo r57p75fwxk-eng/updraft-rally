@@ -1,0 +1,14 @@
+# Updraft Rally
+
+A family plane game for the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
+
+## How to play
+1. On the laptop connected to the TV, open https://r57p75fwxk-eng.github.io/updraft-rally/ in Chrome and click **Full screen**.
+2. Each player scans the QR code with their phone camera, types a name, and taps **Join and turn on tilt** (on iPhone, tap **Allow**).
+3. Hold the phone flat, tap **Center**, and tilt to steer. Keyboard players can use the arrow keys or W A S D.
+4. Press **Start 90-second round** on the TV or **Start round** on any phone.
+
+## Files
+- `index.html`: the whole game. Without `?join=` it's the TV screen; with `?join=CODE` it's the phone controller.
+- `peerjs.min.js`: PeerJS 1.5.4 (MIT), the phone-to-TV peer-to-peer link.
+- `qrcode.js`: qrcode-generator 1.4.4 (MIT), draws the join QR code.
