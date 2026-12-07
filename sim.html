@@ -42,6 +42,12 @@ canvas#sky,canvas.gl{position:fixed;inset:0;width:100%;height:100%;display:block
 .row{display:flex;gap:10px;align-items:center;font-size:20px;font-weight:700}
 .row i{width:18px;height:18px;border-radius:50%}
 .row span{margin-left:auto;font-weight:500;opacity:.85}
+.row.pick{cursor:pointer;border-radius:10px;padding:2px 6px;margin:0 -6px}.row.pick:hover{background:rgba(255,255,255,.1)}
+.row img{height:34px;margin-left:8px}
+.planes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.planes button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 4px;min-height:0;font-size:13px;background:rgba(255,255,255,.1);color:var(--ink);border:2px solid rgba(255,255,255,.2)}
+.planes button img{width:100%;height:auto}
+.planes button[aria-pressed=true]{border-color:var(--gold);background:rgba(255,201,60,.22)}
 button,select,input{font:inherit;font-size:18px;border-radius:14px;border:0;min-height:48px;padding:0 18px}
 button{background:var(--gold);color:#2a1a00;font-weight:800;cursor:pointer}
 button.ghost{background:rgba(255,255,255,.14);color:var(--ink)}
@@ -115,6 +121,7 @@ select option{color:#000}
 
 <div class="pad hide" id="pad">
   <h1>Updraft pilot</h1>
+  <div><div class="note" style="margin-bottom:4px">Your plane (Sim Look)</div><div class="planes" id="planes"></div></div>
   <div id="joinBox">
     <label>Your name<input id="pname" maxlength="12" autocomplete="off"></label>
     <label style="margin-top:8px">Game code<input id="pcode" maxlength="4" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.15em"></label>
@@ -140,10 +147,14 @@ select option{color:#000}
 <script type="module">
 import * as THREE from 'three';
 import { Sky } from './lib/Sky.js';
+import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
 {
 const Q = new URLSearchParams(location.search);
 const PREFIX = 'updraft-rally-v1-';
 const COLORS = ['#ff5a4e','#2ec4b6','#ffd23f','#b388ff','#ff8fd0','#8be36b'];
+// Plane models built in Blender (blender/build_planes.py) -> assets/planes/<id>.glb
+const PLANES = [{id:'trainer', name:'Sport trainer', span:7.4}, {id:'biplane', name:'Stunt biplane', span:7.4}, {id:'jetliner', name:'Jetliner', span:8.2}];
+const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => (PLANES.find(q => q.id === id) || PLANES[0]).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -170,11 +181,11 @@ function tvMain(){
   let diff = DIFF.normal, code = '', peer = null, linkOk = false, trailT = 0;
   const clouds = Array.from({length:14}, (_, i) => ({x:(Math.random()*2-1)*7, y:.7 + Math.random()*2.2, z:10 + i*8, w:.5 + Math.random()*.6, seed:Math.random()*9}));
 
-  function addPlayer(id, name, kind, conn){
-    if (players.has(id)) { const p = players.get(id); p.conn = conn || p.conn; p.name = name || p.name; return p; }
+  function addPlayer(id, name, kind, conn, plane){
+    if (players.has(id)) { const p = players.get(id); p.conn = conn || p.conn; p.name = name || p.name; if (plane) p.plane = planeOk(plane); renderLobby(); return p; }
     const used = new Set([...players.values()].map(p => p.color));
     const color = COLORS.find(c => !used.has(c)) || COLORS[players.size % COLORS.length];
-    const p = { id, name: (name||'Pilot').slice(0,12), kind, conn, color, x:(players.size%3-1)*.8, y:0, tx:0, ty:0, vx:0, vy:0, score:0, combo:0, hits:0, bumps:0, wob:0, lives:3, out:false, fin:0, alive:0, last:performance.now() };
+    const p = { id, name: (name||'Pilot').slice(0,12), kind, conn, color, plane: planeOk(plane || store.get('ur-tv-plane-' + id)), x:(players.size%3-1)*.8, y:0, tx:0, ty:0, vx:0, vy:0, score:0, combo:0, hits:0, bumps:0, wob:0, lives:3, out:false, fin:0, alive:0, last:performance.now() };
     p.tx = p.x; players.set(id, p); renderLobby(); beep(660,.15); return p;
   }
   function send(p, m){ if (p.conn && p.conn.open) { try{ p.conn.send(m); }catch(e){} } }
@@ -203,8 +214,9 @@ function tvMain(){
   }
   function onMsg(conn, m){
     if (!m || typeof m !== 'object') return;
-    if (m.t === 'hi') { const p = addPlayer(conn.peer, String(m.name||'Pilot').slice(0,12), 'phone', conn); send(p, {t:'you', color:p.color, state}); }
+    if (m.t === 'hi') { const p = addPlayer(conn.peer, String(m.name||'Pilot').slice(0,12), 'phone', conn, m.plane); send(p, {t:'you', color:p.color, state}); }
     const p = players.get(conn.peer); if (!p) return;
+    if (m.t === 'plane') { p.plane = planeOk(m.plane); renderLobby(); }
     if (m.t === 'tilt') { p.tx = clamp(+m.x||0, -1, 1) * XR; p.ty = clamp(+m.y||0, -1, 1) * YR; p.last = performance.now(); }
     if (m.t === 'start' && (state === 'lobby' || state === 'end')) startRound();
     if (m.t === 'end' && state === 'play') endRound();
@@ -225,7 +237,7 @@ function tvMain(){
   /* --- UI --- */
   function renderLobby(){
     const ps = [...players.values()];
-    $('plist').innerHTML = ps.length ? ps.map(p => `<div class="row"><i style="background:${p.color}"></i>${esc(p.name)}<span>${p.kind === 'phone' ? 'phone' : 'keyboard'}</span></div>`).join('') : $('plist').innerHTML;
+    $('plist').innerHTML = ps.length ? ps.map(p => `<div class="row pick" data-id="${esc(p.id)}" title="Click to change plane"><i style="background:${p.color}"></i>${esc(p.name)}<span>${esc(planeName(p.plane))} · ${p.kind === 'phone' ? 'phone' : 'keyboard'}</span><img src="assets/planes/${p.plane}.png" alt=""></div>`).join('') + '<div class="note">Click a pilot to change their plane. Phones pick on the phone.</div>' : $('plist').innerHTML;
     const act = active(true), chipTail = p => mode === 'survival' ? ` <small>${p.out ? 'out' : '♥'.repeat(p.lives)}</small>` : mode === 'hunt' ? ` <small>${p.hits}/20</small>` : p.combo > 1 ? ` <small>×${Math.min(5,p.combo)}</small>` : '';
     let chips = (team === 'coop' && act.length > 1 && state !== 'lobby') ? `<div class="chip"><i style="background:#ffc93c"></i>Team ${teamScore()}${mode === 'hunt' ? ` <small>${teamHits()}/20</small>` : ''}</div>` : act.map(p => `<div class="chip"><i style="background:${p.color}"></i>${esc(p.name)} ${mode === 'free' ? '' : p.score}${chipTail(p)}</div>`).join('');
     if ((mode === 'hunt' || mode === 'survival' || mode === 'free') && state === 'play') chips += `<div class="chip">${fmtT(el)}</div>`;
@@ -235,6 +247,7 @@ function tvMain(){
   function active(all){ const ps = [...players.values()]; const v = team === 'solo' ? ps.filter(p => p.id === (soloId || (ps[0] && ps[0].id))) : ps; return all ? v : v.filter(p => !p.out); }
   const teamScore = () => active(true).reduce((a,p) => a + p.score, 0), teamHits = () => active(true).reduce((a,p) => a + p.hits, 0);
   const NOTES = { rally:'Most points in 90 seconds wins. Everyone through the same hoop = team bonus.', hunt:'First to fly through 20 hoops wins. Fastest time goes on the high score board.', survival:'Everyone gets 3 lives. Storm clouds and crashes cost a life. Last pilot flying wins.', free:'No timer and no score. Fly around, try the steering, and press End round (or Esc) to stop.' };
+  $('plist').addEventListener('click', e => { const r = e.target.closest('[data-id]'); if (!r) return; const p = players.get(r.dataset.id); if (!p) return; const i = PLANES.findIndex(q => q.id === p.plane); p.plane = PLANES[(i + 1) % PLANES.length].id; if (p.kind !== 'phone') store.set('ur-tv-plane-' + p.id, p.plane); send(p, {t:'plane', plane:p.plane}); renderLobby(); });
   for (const id of ['mode','team','diff']) { $(id).value = store.get('ur-tv-' + id) || $(id).value; $(id).addEventListener('change', e => { store.set('ur-tv-' + id, e.target.value); syncOpts(); }); }
   function syncOpts(){ mode = $('mode').value; team = $('team').value; diff = DIFF[$('diff').value]; $('modeNote').textContent = NOTES[mode]; renderLobby(); }
   syncOpts();
@@ -576,7 +589,7 @@ function tvMain(){
   function wingGeo(span, root, tip, thick, sweep){ const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0, root); sh.lineTo(span, sweep + tip); sh.lineTo(span, sweep); sh.closePath(); const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick*.4, bevelSize: thick*.4, bevelSegments: 2 }); g.translate(0, 0, -thick/2); g.rotateX(Math.PI/2); return g; }
   const wG = wingGeo(5.6, 1.9, 1.1, .16, .45), hG = wingGeo(2, 1.1, .6, .08, .35), fG = wingGeo(1.9, 1.5, .7, .1, .7); fG.rotateZ(Math.PI/2);
   const fusG = new THREE.LatheGeometry([[0,-5.2],[.35,-5],[.7,-4.2],[.78,-2.5],[.74,-.5],[.62,1.5],[.4,3.4],[.18,4.6],[0,4.8]].map(([r,y]) => new THREE.Vector2(r, y)), 28); fusG.rotateX(-Math.PI/2);
-  function makePlane(color){
+  function makeSimplePlane(color){
     const trim = M(new THREE.Color(color), { roughness: .4, metalness: .2 }), g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     body.add(new THREE.Mesh(fusG, paint));
     const stripe = new THREE.Mesh(new THREE.CylinderGeometry(.8, .77, 4, 28, 1, true), trim); stripe.rotation.x = Math.PI/2; stripe.position.z = -1; body.add(stripe);
@@ -592,7 +605,27 @@ function tvMain(){
     const prop = new THREE.Group(); prop.position.z = -5.3; body.add(prop);
     for (let i = 0; i < 2; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(.18, 3.6, .06), darkM); bl.rotation.z = i*Math.PI/2; prop.add(bl); }
     body.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    g.scale.setScalar(.6); g.userData = { body, prop }; scene.add(g); return g;
+    g.scale.setScalar(.6); g.userData = { body, spins: [prop] }; scene.add(g); return g;
+  }
+  // Blender-made planes (assets/planes/*.glb). Until a model has loaded, the simple plane above stands in.
+  const planeTpl = {}, pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene(), envSky = new Sky(); envSky.scale.setScalar(50); envScene.add(envSky);
+  for (const k of ['turbidity','rayleigh','mieCoefficient','mieDirectionalG']) envSky.material.uniforms[k].value = su[k].value; envSky.material.uniforms.sunPosition.value.copy(sunDir);
+  const envMap = pmrem.fromScene(envScene, 0, .1, 1000).texture;
+  const gltfLoader = new GLTFLoader();
+  for (const pl of PLANES) gltfLoader.load('assets/planes/' + pl.id + '.glb', gl => {
+    const m = gl.scene, box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    m.traverse(o => { if (!o.isMesh) return; o.castShadow = true; const mt = o.material; mt.envMap = envMap; mt.envMapIntensity = .9;
+      if (mt.name === 'Glass') Object.assign(mt, { transparent: true, opacity: .6, depthWrite: false });
+      if (mt.name === 'Disc') { Object.assign(mt, { transparent: true, opacity: .12, depthWrite: false }); o.castShadow = false; } });
+    planeTpl[pl.id] = { m, s: pl.span/sz.x, c };
+  }, undefined, e => console.warn('plane model failed to load', pl.id, e));
+  function makePlane(color, id){
+    const T = planeTpl[id]; if (!T) { const g = makeSimplePlane(color); g.userData.plane = 'simple'; return g; }
+    const g = new THREE.Group(), body = new THREE.Group(), m = T.m.clone(true), spins = []; g.add(body); body.add(m);
+    m.scale.setScalar(T.s); m.position.copy(T.c).multiplyScalar(-T.s);
+    let trim = null; m.traverse(o => { if (o.name.startsWith('Spin')) spins.push(o); if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
+    g.userData = { body, spins, plane: id }; scene.add(g); return g;
   }
   const ringMatProto = M(0xffc23d, { emissive: 0xff9a00, emissiveIntensity: .55, roughness: .3, metalness: .6 });
   const stormM = M(0x6a6488, { roughness: 1, flatShading: true, emissive: 0x1a1630 }), boltM = new THREE.MeshBasicMaterial({ color: 0xffe14d });
@@ -645,11 +678,12 @@ function tvMain(){
     // planes
     for (const [id, g] of planes3) if (!players.has(id) || !shown.has(players.get(id))) { scene.remove(g); planes3.delete(id); }
     for (const p of ps) {
-      let g = planes3.get(p.id); if (!g) { g = makePlane(p.color); planes3.set(p.id, g); }
+      let g = planes3.get(p.id); if (g && g.userData.plane !== p.plane && planeTpl[p.plane]) { scene.remove(g); g = null; }
+      if (!g) { g = makePlane(p.color, p.plane); planes3.set(p.id, g); }
       g.position.copy(W3(p.x, p.y, rigZ)); g.position.y += Math.sin(t*2 + p.x)*.3;
       g.rotation.set(0, yawAt(rigZ) - p.vx*.06, 0);
       g.userData.body.rotation.set(clamp(p.vy*.12, -.35, .35), 0, clamp(-p.vx*.35, -.9, .9) + Math.sin(t*20)*p.wob*.25);
-      g.userData.prop.rotation.z += dt*60;
+      for (const sp of g.userData.spins) sp.rotation.z += dt*60;
     }
     // course objects
     const seen = new Set();
@@ -712,6 +746,10 @@ function phoneMain(){
   const on = id => $(id).getAttribute('aria-pressed') === 'true';
   for (const id of ['swap','flipx','flipy']) { $(id).setAttribute('aria-pressed', store.get('ur-' + id) === '1'); $(id).onclick = () => { const v = !on(id); $(id).setAttribute('aria-pressed', v); store.set('ur-' + id, v ? '1' : '0'); }; }
   let peer = null, conn = null, raw = null, base = {b:0, g:0}, out = {x:0, y:0}, gotMotion = false, touch = null, wantCenter = true;
+  let plane = planeOk(store.get('ur-plane'));
+  function showPlanes(){ $('planes').innerHTML = PLANES.map(q => `<button data-p="${q.id}" aria-pressed="${q.id === plane}"><img src="assets/planes/${q.id}.png" alt="">${esc(q.name)}</button>`).join(''); }
+  $('planes').onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; plane = planeOk(b.dataset.p); store.set('ur-plane', plane); showPlanes(); if (conn && conn.open) conn.send({t:'plane', plane}); };
+  showPlanes();
 
   $('joinBtn').onclick = async () => {
     const name = $('pname').value.trim() || 'Pilot', code = $('pcode').value.trim().toUpperCase();
@@ -729,7 +767,7 @@ function phoneMain(){
     peer = new Peer(peerOpts());
     peer.on('open', () => {
       conn = peer.connect(PREFIX + code, {serialization:'json'});
-      conn.on('open', () => { conn.send({t:'hi', name}); $('joinBox').classList.add('hide'); $('flyBox').classList.remove('hide'); $('pstat').textContent = 'Connected to ' + code; });
+      conn.on('open', () => { conn.send({t:'hi', name, plane}); $('joinBox').classList.add('hide'); $('flyBox').classList.remove('hide'); $('pstat').textContent = 'Connected to ' + code; });
       conn.on('data', onHost);
       conn.on('close', () => { $('pstat').textContent = 'Lost the TV. Tap Join to reconnect.'; $('joinBox').classList.remove('hide'); });
     });
@@ -737,6 +775,7 @@ function phoneMain(){
   }
   function onHost(m){
     if (!m || typeof m !== 'object') return;
+    if (m.t === 'plane') { plane = planeOk(m.plane); store.set('ur-plane', plane); showPlanes(); }
     if (m.t === 'you') { $('dot').style.background = m.color; document.querySelector('.pad h1').style.color = m.color; }
     if (m.t === 'hit') { $('pscore').textContent = m.score; buzz(30); $('pstat').textContent = 'Streak ×' + Math.min(5, m.combo); }
     if (m.t === 'touch') { $('pscore').textContent = m.score; buzz(15); $('pstat').textContent = 'Clipped the hoop! +' + m.pts; }

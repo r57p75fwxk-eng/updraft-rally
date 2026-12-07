@@ -20,3 +20,14 @@ A family plane game for the TV: fly through hoops, dodge storm clouds, trees, ra
 Music: an original synthesized hip-hop soundtrack plays on the TV the whole time, and switches to KeevQuatch's own groove while he's on screen. Press M on the TV keyboard to mute or unmute. Browsers need one click or key press on the TV page before any sound plays.
 
 Scoring extras: clipping a hoop's edge (just outside the opening) gives 1 to 6 partial points and keeps your streak. Easy mode uses bigger hoops.
+
+## Planes (Sim Look)
+Each pilot picks a plane: **Sport trainer**, **Stunt biplane** or **Jetliner**. Phones pick on the join screen (and can change it any time); on the TV, click a pilot's row in the lobby to cycle their plane. Every plane flies and scores the same; only the look changes. The trim colour (wing tips, tail, stripes) is each pilot's colour.
+
+The planes are original models built in Blender from a Python script, `blender/build_planes.py`, and saved as `assets/planes/*.glb` (glTF), with preview pictures from `blender/render_previews.py`. `lib/loaders/GLTFLoader.js` (three.js 0.170, MIT) loads them. To rebuild after editing the script, from the repo folder in PowerShell 7:
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\build_planes.py
+& "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\render_previews.py
+```
+(Change `4.5` to the Blender version you installed.) You can also open a `.glb` in Blender with File > Import > glTF 2.0 to look at or edit a plane by hand, then File > Export > glTF 2.0 (.glb) back to the same name. Keep the material named `Trim` (it gets the pilot colour) and objects whose names start with `Spin` (they spin).
