@@ -16,3 +16,7 @@ A family plane game for the TV: fly through hoops, dodge storm clouds, trees, ra
 
 ## Sim Look
 `sim.html` is the full game (all modes, multiplayer, high scores, 3D KeevQuatch) in a realistic 3D style. `concept.html` was the first single-pilot test of a realistic flight-sim style (Three.js 0.170, MIT, vendored in `lib/`): physical sky, mountain valley terrain, lake, forests, clouds and a 3D prop plane with a chase camera. One pilot, keyboard or phone.
+
+Music: an original synthesized hip-hop soundtrack plays on the TV the whole time, and switches to KeevQuatch's own groove while he's on screen. Press M on the TV keyboard to mute or unmute. Browsers need one click or key press on the TV page before any sound plays.
+
+Scoring extras: clipping a hoop's edge (just outside the opening) gives 1 to 6 partial points and keeps your streak. Easy mode uses bigger hoops.

@@ -109,7 +109,7 @@ select option{color:#000}
 <div class="panel hide" id="hsPanel">
   <div><h1>High scores</h1><p class="note" id="hsWhich"></p><div class="list" id="hsList2"></div>
     <div class="btns"><button id="hsBack">Back</button><button class="ghost" id="hsClear">Clear this list</button></div></div>
-  <div class="note"><p>Sim Look scores are saved in this browser on the TV laptop, separate from the Classic look, top 10 for each game mode and difficulty.</p><p>Hoop = 10 points × your streak (up to ×5). Storm cloud = −15. Tree, tower or hill = −20 and bounces you up. KeevQuatch = +50.</p><p>In Survival, storms and crashes cost a life instead of points.</p></div>
+  <div class="note"><p>Sim Look scores are saved in this browser on the TV laptop, separate from the Classic look, top 10 for each game mode and difficulty.</p><p>Hoop = 10 points × your streak (up to ×5). Clip a hoop's edge = 1 to 6 points, and your streak is kept. Storm cloud = −15. Tree, tower or hill = −20 and bounces you up. KeevQuatch = +50.</p><p>In Survival, storms and crashes cost a life instead of points.</p></div>
 </div>
 <button class="endBtn hide" id="endBtn">End round</button>
 
@@ -164,7 +164,7 @@ function tvMain(){
   const ro = new ResizeObserver(size); ro.observe(document.body); size();
 
   const F = 6, XR = 1.7, YR = 0.85, GROUND = 1.45;
-  const DIFF = { easy:{r:.42, v:13, gap:19, haz:.25, gnd:.35}, normal:{r:.32, v:17, gap:16, haz:.45, gnd:.55}, hard:{r:.24, v:22, gap:14, haz:.65, gnd:.75} };
+  const DIFF = { easy:{r:.56, v:13, gap:19, haz:.25, gnd:.35}, normal:{r:.32, v:17, gap:16, haz:.45, gnd:.55}, hard:{r:.24, v:22, gap:14, haz:.65, gnd:.75} };
   const players = new Map();
   let state = 'lobby', mode = 'rally', team = 'versus', el = 0, soloId = null, tLeft = 90, countT = 0, objs = [], spawnZ = 0, lastRing = {x:0,y:0}, pops = [], scroll = 0, shake = 0;
   let diff = DIFF.normal, code = '', peer = null, linkOk = false, trailT = 0;
@@ -304,7 +304,7 @@ function tvMain(){
 
   /* --- course --- */
   function spawn(){
-    const prev = lastRing, r = diff.r, nx = clamp(lastRing.x + (Math.random()*2-1)*1.1, -XR+.25, XR-.25), ny = clamp(lastRing.y + (Math.random()*2-1)*.7, -YR+.2, YR-.2);
+    const prev = lastRing, r = diff.r, nx = clamp(lastRing.x + (Math.random()*2-1)*1.1, -XR+.25, XR-.25), ym = Math.max(.2, r*.55), ny = clamp(lastRing.y + (Math.random()*2-1)*.7, -YR+ym, YR-ym);
     objs.push({k:'ring', x:nx, y:ny, z:spawnZ, r, done:false}); lastRing = {x:nx, y:ny};
     if (Math.random() < diff.haz) { let hx, hy, n = 0; do { hx = (Math.random()*2-1)*XR; hy = (Math.random()*2-1)*YR; n++; } while (Math.hypot(hx-nx, hy-ny) < 1 && n < 20); objs.push({k:'storm', x:hx, y:hy, z:spawnZ + diff.gap/2, r:.3, done:false}); }
     if (Math.random() < diff.gnd) {
@@ -367,13 +367,18 @@ function tvMain(){
     if (trailT > .03) trailT = 0;
     for (const q of pops) { q.t -= dt; q.y += dt*.4; } pops = pops.filter(q => q.t > 0);
   }
+  /* Partial points: clipping a hoop's rim (just outside the opening, out to 35% of its radius) scores 6 points at the inner edge
+     down to 1 at the outer edge. It keeps your streak but doesn't grow it, doesn't count as a hoop, and doesn't earn the team bonus. */
+  const RIM = .35, TOUCH_MAX = 6;
   function passRing(o){
-    const ps = active(); let n = 0;
+    const ps = active(); let n = 0, tch = 0;
     for (const p of ps) {
-      if (Math.hypot(p.x - o.x, p.y - o.y) <= o.r) { n++; p.combo++; p.hits++; const g = 10*Math.min(5,p.combo); p.score += g; pop(p, '+' + g); send(p, {t:'hit', score:p.score, combo:p.combo}); }
+      const d = Math.hypot(p.x - o.x, p.y - o.y), rim = o.r*RIM;
+      if (d <= o.r) { n++; p.combo++; p.hits++; o.res = 'hit'; const g = 10*Math.min(5,p.combo); p.score += g; pop(p, '+' + g); send(p, {t:'hit', score:p.score, combo:p.combo}); }
+      else if (d <= o.r + rim) { tch++; if (!o.res) o.res = 'touch'; const g = Math.max(1, Math.round(TOUCH_MAX*(1 - (d - o.r)/rim))); p.score += g; pop(p, 'Clip +' + g); send(p, {t:'touch', score:p.score, combo:p.combo, pts:g}); } // clipped the rim: partial points, streak kept but not grown
       else if (p.combo) { p.combo = 0; send(p, {t:'score', score:p.score, combo:0}); }
     }
-    if (n) beep(700 + n*120, .18, 'triangle');
+    if (n) beep(700 + n*120, .18, 'triangle'); else if (tch) beep(520, .12, 'triangle', .1);
     if (n === ps.length && ps.length > 1) { for (const p of ps) { p.score += 5; pop(p, 'TEAM +5'); } beep(1200,.3,'triangle'); }
     if (mode === 'hunt' && state === 'play') {
       if (team === 'coop' && active(true).length > 1) { if (teamHits() >= 20) { for (const p of active(true)) p.fin = el; endRound(true); return; } }
@@ -430,37 +435,77 @@ function tvMain(){
     }
     return d;
   }
-  /* Original synthesized new-age hip-hop loop (92 BPM): boom-bap drums, sub bass, airy pads, soft melodic hook. No samples. */
+  /* KeevQuatch's track: original synthesized new-age hip-hop loop (92 BPM): boom-bap drums, sub bass, airy pads, soft melodic hook. No samples. */
   const STEP = 60/BPM/4, midi = n => 440*Math.pow(2, (n - 69)/12);
   const CHORDS = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 69], [48, 55, 59, 64, 67], [55, 59, 62, 64, 71]]; // Am9, Fmaj7, Cmaj7, G6
   const HOOK = [76,0,0,74, 72,0,0,0, 69,0,72,0, 74,0,0,0, 76,0,79,0, 76,0,74,0, 72,0,0,0, 0,0,71,0];
-  let mus = null, nextStep = 0, nextTime = 0, musOn = false;
   function initMusic(){
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     const comp = actx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(actx.destination);
     const master = actx.createGain(); master.gain.value = .9; master.connect(comp);
     const delay = actx.createDelay(1); delay.delayTime.value = STEP*3; const fb = actx.createGain(); fb.gain.value = .32; const dw = actx.createGain(); dw.gain.value = .35; delay.connect(fb).connect(delay); delay.connect(dw).connect(master);
     const noise = actx.createBuffer(1, actx.sampleRate, actx.sampleRate), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random()*2 - 1;
-    mus = { master, delay, noise };
+    const mainBus = actx.createGain(), keevBus = actx.createGain(); mainBus.gain.value = 0; keevBus.gain.value = 0; mainBus.connect(master); keevBus.connect(master);
+    mus = { master, delay, noise, mainBus, keevBus };
   }
   function env(g, when, a, peak, dec){ g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(peak, when + a); g.gain.exponentialRampToValueAtTime(0.0001, when + a + dec); }
-  function voice(type, f, when, a, peak, dec, dest, f2){ const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.setValueAtTime(f, when); if (f2) o.frequency.exponentialRampToValueAtTime(f2, when + .12); env(g, when, a, peak, dec); o.connect(g).connect(dest || mus.master); o.start(when); o.stop(when + a + dec + .05); return o; }
-  function noiseHit(when, peak, dec, type, freq){ const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); src.buffer = mus.noise; f.type = type; f.frequency.value = freq; env(g, when, .002, peak, dec); src.connect(f).connect(g).connect(mus.master); src.start(when); src.stop(when + dec + .05); }
-  function playStep(n, when){
+  function voice(type, f, when, a, peak, dec, dest, f2){ const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.setValueAtTime(f, when); if (f2) o.frequency.exponentialRampToValueAtTime(f2, when + .12); env(g, when, a, peak, dec); o.connect(g).connect(dest || bus); o.start(when); o.stop(when + a + dec + .05); return o; }
+  function noiseHit(when, peak, dec, type, freq){ const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); src.buffer = mus.noise; f.type = type; f.frequency.value = freq; env(g, when, .002, peak, dec); src.connect(f).connect(g).connect(bus); src.start(when); src.stop(when + dec + .05); }
+  function playKeev(n, when){
     const st = n % 16, bar = Math.floor(n/16), ch = CHORDS[bar % 4]; if (st % 2) when += STEP*.14; // swing
     if (st === 0 || st === 7 || st === 10 || (bar % 2 && st === 3)) voice('sine', 130, when, .004, 1.0, .32, null, 42); // kick
     if (st === 4 || st === 12) { noiseHit(when, .55, .18, 'bandpass', 1900); voice('triangle', 190, when, .002, .3, .1); } // snare
     if (st % 2 === 0) noiseHit(when, st === 14 ? .16 : .1, st === 14 ? .2 : .04, 'highpass', 7500); else if (st % 4 === 3) noiseHit(when, .05, .03, 'highpass', 8000); // hats
     if (st === 0 || st === 10) voice('sine', midi(ch[0] - 24), when, .01, .5, STEP*5); // sub bass
-    if (st === 0) for (const nn of ch) { const o = actx.createOscillator(), o2 = actx.createOscillator(), lp = actx.createBiquadFilter(), g = actx.createGain(); o.type = o2.type = 'sawtooth'; o.frequency.value = midi(nn); o2.frequency.value = midi(nn)*1.006; lp.type = 'lowpass'; lp.frequency.value = 1100; g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(.035, when + .6); g.gain.setValueAtTime(.035, when + STEP*13); g.gain.exponentialRampToValueAtTime(0.0001, when + STEP*16 + .3); o.connect(lp); o2.connect(lp); lp.connect(g).connect(mus.master); o.start(when); o2.start(when); o.stop(when + STEP*16 + .4); o2.stop(when + STEP*16 + .4); } // airy pad
-    const hk = HOOK[n % 32]; if (hk) { const g = actx.createGain(); g.connect(mus.master); g.connect(mus.delay); voice('triangle', midi(hk), when, .01, .22, .45, g); voice('sine', midi(hk + 12), when, .01, .05, .3, g); } // soft hook
+    if (st === 0) for (const nn of ch) { const o = actx.createOscillator(), o2 = actx.createOscillator(), lp = actx.createBiquadFilter(), g = actx.createGain(); o.type = o2.type = 'sawtooth'; o.frequency.value = midi(nn); o2.frequency.value = midi(nn)*1.006; lp.type = 'lowpass'; lp.frequency.value = 1100; g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(.035, when + .6); g.gain.setValueAtTime(.035, when + STEP*13); g.gain.exponentialRampToValueAtTime(0.0001, when + STEP*16 + .3); o.connect(lp); o2.connect(lp); lp.connect(g).connect(bus); o.start(when); o2.start(when); o.stop(when + STEP*16 + .4); o2.stop(when + STEP*16 + .4); } // airy pad
+    const hk = HOOK[n % 32]; if (hk) { const g = actx.createGain(); g.connect(bus); g.connect(mus.delay); voice('triangle', midi(hk), when, .01, .22, .45, g); voice('sine', midi(hk + 12), when, .01, .05, .3, g); } // soft hook
+  }
+  /* Main soundtrack "Updraft Bounce": an original, upbeat synthesized hip-hop groove (98 BPM, D minor) that plays the whole time.
+     Punchy kick, layered clap, rolling hats, bouncy square bass, offbeat chord stabs, a whistle-style lead every other phrase
+     and a little noise "scratch" fill. All made from oscillators and noise in the browser; no samples, no borrowed melodies. */
+  const M_BPM = 98, M_STEP = 60/M_BPM/4;
+  const M_ROOTS = [38, 34, 31, 33]; // D, Bb, G, A
+  const M_STABS = [[62, 65, 69, 72], [58, 62, 65, 69], [55, 58, 62, 65], [57, 61, 64, 67]]; // Dm7, Bbmaj7, Gm7, A7
+  const M_BASS = {0:0, 3:0, 6:12, 8:0, 10:7, 11:12, 14:0};
+  const M_LEAD = [74,0,77,0, 79,0,0,77, 0,74,0,0, 72,0,74,0, 81,0,79,0, 77,0,74,0, 77,0,0,79, 0,0,0,0];
+  let mus = null, bus = null, muted = store.get('ur-tv-music') === 'off';
+  const trk = { main:{on:false, n:0, time:0}, keev:{on:false, n:0, time:0} };
+  function playMain(n, when){
+    const st = n % 16, bar = Math.floor(n/16), ch = bar % 4, phrase = Math.floor(bar/4) % 2; if (st % 2) when += M_STEP*.1; // light swing
+    if (st === 0 || st === 8 || (st === 3 && bar % 2) || st === 10 || (st === 15 && bar % 4 === 3)) voice('sine', 150, when, .003, st === 3 || st === 15 ? .7 : 1.0, .28, null, 45); // kick
+    if (st === 4 || st === 12) { noiseHit(when, .5, .14, 'bandpass', 1500); noiseHit(when + .012, .35, .12, 'bandpass', 1100); noiseHit(when + .024, .25, .16, 'bandpass', 1300); } // layered clap
+    noiseHit(when, st % 4 === 2 ? .1 : st % 2 ? .035 : .06, .03, 'highpass', 9000); // 16th hats
+    if (st === 14 && bar % 2) noiseHit(when, .09, .22, 'highpass', 6500); // open hat
+    if (st in M_BASS) { const o = actx.createOscillator(), lp = actx.createBiquadFilter(), g = actx.createGain(); o.type = 'square'; o.frequency.value = midi(M_ROOTS[ch] + 12 + M_BASS[st]); lp.type = 'lowpass'; lp.frequency.setValueAtTime(900, when); lp.frequency.exponentialRampToValueAtTime(220, when + .18); env(g, when, .005, .22, .22); o.connect(lp).connect(g).connect(bus); o.start(when); o.stop(when + .3); } // bouncy bass
+    if (st === 6 || st === 14 || (st === 11 && bar % 2)) for (const nn of M_STABS[ch]) { voice('square', midi(nn), when, .004, .025, .12); voice('triangle', midi(nn + 12), when, .004, .02, .1); } // chord stabs
+    const ld = M_LEAD[n % 32]; if (phrase && ld) { const o = actx.createOscillator(), lfo = actx.createOscillator(), lg = actx.createGain(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = midi(ld); lfo.frequency.value = 6; lg.gain.value = midi(ld)*.012; lfo.connect(lg).connect(o.frequency); env(g, when, .02, .13, .32); o.connect(g); g.connect(bus); g.connect(mus.delay); o.start(when); lfo.start(when); o.stop(when + .4); lfo.stop(when + .4); } // whistle lead
+    if (st === 14 && bar % 8 === 7) { const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); src.buffer = mus.noise; f.type = 'bandpass'; f.Q.value = 6; f.frequency.setValueAtTime(600, when); f.frequency.exponentialRampToValueAtTime(3200, when + M_STEP); f.frequency.exponentialRampToValueAtTime(500, when + M_STEP*2); env(g, when, .01, .35, M_STEP*2); src.connect(f).connect(g).connect(bus); src.start(when); src.stop(when + M_STEP*2 + .05); } // scratch fill
+  }
+  function fade(g, v, d){ const now = actx.currentTime; g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(v, now + d); }
+  function runTrack(tr, play, b, step, align){
+    if (!tr.on) { tr.on = true; if (align != null) { const sp = align/step; tr.n = Math.ceil(sp); tr.time = actx.currentTime + (tr.n - sp)*step; } else { tr.n = 0; tr.time = actx.currentTime + .1; } }
+    bus = b; while (tr.time < actx.currentTime + .15) { play(tr.n, tr.time); tr.n++; tr.time += step; }
   }
   function musicTick(t, near){
-    if (!near) { musOn = false; return; }
-    try { if (!mus) initMusic(); if (actx.state === 'suspended') actx.resume(); } catch(e) { return; }
-    if (!musOn) { musOn = true; const sp = t/STEP; nextStep = Math.ceil(sp); nextTime = actx.currentTime + (nextStep - sp)*STEP; }
-    while (nextTime < actx.currentTime + .15) { playStep(nextStep, nextTime); nextStep++; nextTime += STEP; }
+    if (muted) { if (mus && (trk.main.on || trk.keev.on)) { fade(mus.mainBus, 0, .3); fade(mus.keevBus, 0, .3); } trk.main.on = trk.keev.on = false; showMusHint(false); return; }
+    try { if (!mus) initMusic(); } catch(e) { return; }
+    if (actx.state !== 'running') { showMusHint(true); trk.main.on = trk.keev.on = false; return; }
+    showMusHint(false);
+    if (near) { // KeevQuatch is here: switch to his track, synced to his dance
+      if (!trk.keev.on) { fade(mus.mainBus, 0, .5); fade(mus.keevBus, 1, .15); trk.main.on = false; }
+      runTrack(trk.keev, playKeev, mus.keevBus, STEP, t);
+    } else {
+      if (!trk.main.on) { fade(mus.keevBus, 0, .6); fade(mus.mainBus, .75, trk.keev.on ? .8 : .3); trk.keev.on = false; }
+      runTrack(trk.main, playMain, mus.mainBus, M_STEP, null);
+    }
   }
+  // Browsers only allow sound after someone clicks or presses a key on the TV page.
+  const musHint = document.createElement('div'); musHint.className = 'chip'; musHint.style.cssText = 'position:fixed;right:16px;bottom:40px;z-index:5;font-size:clamp(14px,1.6vw,22px);display:none';
+  musHint.textContent = '🔊 Click or press any key for music'; document.body.appendChild(musHint);
+  function showMusHint(v){ const d = v ? 'flex' : 'none'; if (musHint.style.display !== d) musHint.style.display = d; }
+  const unlock = () => { try { if (!mus) initMusic(); if (actx.state !== 'running') actx.resume(); } catch(e) {} };
+  addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true);
+  addEventListener('keydown', e => { if (e.code === 'KeyM' && !['INPUT','SELECT'].includes(document.activeElement.tagName)) { muted = !muted; store.set('ur-tv-music', muted ? 'off' : 'on'); banner(muted ? 'Music off (press M for on)' : 'Music on'); } });
   let bannerT = 0;
   function banner(txt){ $('banner').textContent = txt; $('banner').classList.remove('hide'); $('banner').style.animation = 'none'; void $('banner').offsetWidth; $('banner').style.animation = ''; clearTimeout(bannerT); bannerT = setTimeout(() => $('banner').classList.add('hide'), 2200); }
   function passMoss(o){
@@ -612,7 +657,7 @@ function tvMain(){
       if (o.z > 105) continue;
       let g = meshes.get(o); if (!g) { g = makeObj(o); meshes.set(o, g); } seen.add(o);
       const Zw = rigZ - o.z*ZS, yaw = yawAt(Zw);
-      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(0x40ff90); if (o.k === 'storm') g.userData.bolt.visible = Math.sin(t*9 + o.x*5) > .6; }
+      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') g.userData.bolt.visible = Math.sin(t*9 + o.x*5) > .6; }
       else {
         const wx = pathX(Zw) + o.x*XS, base = height(wx, Zw) - 2, top = altS(Zw) + o.top*YS, h = Math.max(4, top - base), hw = o.w/2*XS;
         g.position.set(wx, base, Zw); g.rotation.y = yaw + (o.k === 'moss' ? Math.PI : 0);
@@ -694,6 +739,7 @@ function phoneMain(){
     if (!m || typeof m !== 'object') return;
     if (m.t === 'you') { $('dot').style.background = m.color; document.querySelector('.pad h1').style.color = m.color; }
     if (m.t === 'hit') { $('pscore').textContent = m.score; buzz(30); $('pstat').textContent = 'Streak ×' + Math.min(5, m.combo); }
+    if (m.t === 'touch') { $('pscore').textContent = m.score; buzz(15); $('pstat').textContent = 'Clipped the hoop! +' + m.pts; }
     if (m.t === 'score') { $('pscore').textContent = m.score; if (!m.combo) $('pstat').textContent = 'Flying'; }
     if (m.t === 'moss') { $('pscore').textContent = m.score; buzz([40,30,40,30,120]); $('pstat').textContent = String(m.line || 'KeevQuatch bonus!').replace('{n}', 'you') + ' +50'; }
     if (m.t === 'life') { buzz([200,60,200]); $('pstat').textContent = 'Ouch! ' + '♥'.repeat(Math.max(0, +m.lives||0)) + ' left'; }
