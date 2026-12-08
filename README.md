@@ -22,7 +22,7 @@ Music: an original synthesized hip-hop soundtrack plays on the TV the whole time
 Scoring extras: clipping a hoop's edge (just outside the opening) gives 1 to 6 partial points and keeps your streak. Easy mode uses bigger hoops.
 
 ## Planes (Sim Look)
-Each pilot picks a plane: **Sport trainer**, **Stunt biplane** or **Jetliner**. Phones pick on the join screen (and can change it any time); on the TV, click a pilot's row in the lobby to cycle their plane. Every plane flies and scores the same; only the look changes. The trim colour (wing tips, tail, stripes) is each pilot's colour.
+Each pilot picks a craft: **Sport trainer** (all-rounder), **Stunt biplane** (nimble, rolls fast), **Seaplane** (heavy floats, slow to climb), **Helicopter** (hovers level and slides sideways, nose slightly down) or **Jetliner** (biggest, steady, slow to roll and climb). Phones pick on the join screen (and can change it any time); on the TV, click a pilot's row in the lobby to cycle their plane. Each craft has its own size and handling (the `PLANES` table at the top of `sim.html`), but the hitbox is the same small point for all of them, so a bigger model doesn't hit more hoops or storms. The trim colour (wing tips, tail, stripes) is each pilot's colour. The chase camera sits close behind and only backs off when pilots spread apart.
 
 The planes are original models built in Blender from a Python script, `blender/build_planes.py`, and saved as `assets/planes/*.glb` (glTF), with preview pictures from `blender/render_previews.py`. `lib/loaders/GLTFLoader.js` (three.js 0.170, MIT) loads them. To rebuild after editing the script, from the repo folder in PowerShell 7:
 
@@ -30,4 +30,4 @@ The planes are original models built in Blender from a Python script, `blender/b
 & "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\build_planes.py
 & "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\render_previews.py
 ```
-(Change `4.5` to the Blender version you installed.) You can also open a `.glb` in Blender with File > Import > glTF 2.0 to look at or edit a plane by hand, then File > Export > glTF 2.0 (.glb) back to the same name. Keep the material named `Trim` (it gets the pilot colour) and objects whose names start with `Spin` (they spin).
+(Change `4.5` to the Blender version you installed.) You can also open a `.glb` in Blender with File > Import > glTF 2.0 to look at or edit a plane by hand, then File > Export > glTF 2.0 (.glb) back to the same name. Keep the material named `Trim` (it gets the pilot colour) and objects whose names start with `Spin` (they spin: `SpinRotor` around the up axis, `SpinTail` sideways, others nose-to-tail). The build script also bakes ambient-occlusion shading (soft shadows in corners and under wings) into each model's vertex colours with Cycles, and seats a pilot in each small cockpit.

@@ -55,6 +55,9 @@ def setup_mats():
     mat('NavRed', srgb(0xff2020), 0, .3, emit=srgb(0xff2020))
     mat('NavGreen', srgb(0x20ff60), 0, .3, emit=srgb(0x20ff60))
     mat('Disc', srgb(0x3a3a3a), 0, .8, alpha=.15)
+    mat('Skin', srgb(0xe0ac85), 0, .6)
+    mat('Suit', srgb(0x3d5a80), 0, .8)
+    mat('Helmet', srgb(0xf4f4f0), .1, .3)
 
 # ---------------------------------------------------------------- mesh helpers
 class Builder:
@@ -155,7 +158,7 @@ def surface(B, root, span_dir, half_span, chords, sweep, mat_fn, t=.12, camber=.
             rings.append([cen + (p - cen) * V((1, 1, 1)) * 1 + span_dir * (out * c) - (p - cen).project(thick) * (1 - sh) - (p - cen).project(chord_dir) * (.06 * (k + 1)) for p in last])
     return B.loft(rings, mat_fn, cap0=cap_root, cap1=True)
 
-def superellipse_body(B, keys, mat_fn, seg=32, steps=4):
+def superellipse_body(B, keys, mat_fn, seg=32, steps=4, cx=0.0):
     """keys: (y, centre_z, half_width, top, bottom, exponent). Catmull-Rom smoothed between keys."""
     def cr(p0, p1, p2, p3, t):
         return tuple(.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t ** 3)
@@ -171,7 +174,7 @@ def superellipse_body(B, keys, mat_fn, seg=32, steps=4):
         for k in range(seg):
             a = 2 * math.pi * k / seg
             ca, sa = math.cos(a), math.sin(a)
-            x = w * math.copysign(abs(ca) ** (2 / e), ca)
+            x = cx + w * math.copysign(abs(ca) ** (2 / e), ca)
             z = cz + (top if sa > 0 else bot) * math.copysign(abs(sa) ** (2 / e), sa)
             ring.append(V((x, y, z)))
         rings.append(ring)
@@ -223,18 +226,68 @@ def nav_lights(B, left, right):
     for p, m in ((left, 'NavRed'), (right, 'NavGreen')):
         B.lathe([(.001, -.06), (.05, -.04), (.06, 0), (.05, .04), (.001, .06)], p, V((0, 1, 0)), const(m), seg=10)
 
+
+def pilot(B, hip, s=1.0, look=V((0, 1, 0))):
+    """Seated pilot from the hips up: flight suit, face, helmet and headset (simple, readable at game size)."""
+    up = V((0, 0, 1))
+    B.lathe([(.001, -.02 * s), (.2 * s, 0), (.23 * s, .22 * s), (.2 * s, .42 * s), (.09 * s, .54 * s), (.06 * s, .6 * s)], hip, up, const('Suit'), seg=14)
+    hc = hip + up * (.72 * s)
+    B.lathe([(.001, -.13 * s), (.09 * s, -.115 * s), (.13 * s, -.04 * s), (.13 * s, .04 * s), (.09 * s, .115 * s), (.001, .13 * s)], hc, up, const('Skin'), seg=14)
+    B.lathe([(.148 * s, -.01 * s), (.15 * s, .04 * s), (.12 * s, .11 * s), (.06 * s, .15 * s), (.001, .162 * s)], hc + look * (-.012 * s), up, const('Helmet'), seg=16, cap0=False)
+    for sx in (-1, 1):
+        B.lathe([(.05 * s, -.025 * s), (.055 * s, .0), (.05 * s, .025 * s)], hc + V((sx * .13 * s, 0, -.01 * s)), V((1, 0, 0)), const('Dark'), seg=10)
+
+def rotor(name, hub, axis, blade_dir, radius, chord, blades=2, t=.09, hub_r=.12, disc=True, tip_mat='Trim'):
+    """Rotor of thin flat blades around an axis. blade_dir = direction of the first blade (perpendicular to axis)."""
+    B = Builder(); axis = axis.normalized(); b0 = blade_dir.normalized(); b1 = axis.cross(b0)
+    for k in range(blades):
+        a = 2 * math.pi * k / blades
+        d = b0 * math.cos(a) + b1 * math.sin(a); cd = axis.cross(d).normalized()
+        foil = naca(t, .0, n=6); rings = []
+        for sst in (.06, .2, .5, .85, .93, 1.0):
+            c = chord * (.75 if sst < .1 else 1.0); p0 = hub + d * (sst * radius) - cd * (c * .3)
+            tw = math.radians(8 - 8 * sst); cdd = cd * math.cos(tw) + axis * math.sin(tw); tdd = axis * math.cos(tw) - cd * math.sin(tw)
+            rings.append([p0 + cdd * (x * c) + tdd * (y * c) for x, y in foil])
+        B.loft(rings, lambda i, j, cc: tip_mat if i >= 4 else 'Dark')
+    B.lathe([(hub_r, -hub_r * .8), (hub_r * 1.1, 0), (hub_r * .7, hub_r * .9), (0.0, hub_r * 1.2)], hub, axis, const('Metal'), seg=16, cap1=False)
+    if disc:
+        B.lathe([(radius * .12, -.02), (radius, -.02)], hub, axis, const('Disc'), seg=48, cap0=False, cap1=False)
+    return B.to_object(name, origin=hub)
+
 # ---------------------------------------------------------------- the planes
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     setup_mats()
 
+def bake_ao(obs, dist=1.2, samples=64):
+    """Bake ambient occlusion (soft contact shadows in corners, under wings, between floats) into a vertex colour
+    layer with Cycles. The game multiplies it with the paint colour, which makes the models look far more solid."""
+    if not obs: return
+    sc = bpy.context.scene
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = samples
+    w = bpy.data.worlds.new('AOWorld'); sc.world = w; w.light_settings.distance = dist
+    for o in obs:
+        me = o.data
+        # subdivide long thin faces a little so the shading has enough points to land on
+        ca = me.color_attributes.new('AO', 'BYTE_COLOR', 'CORNER'); me.color_attributes.active_color = ca
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs: o.select_set(True)
+    bpy.context.view_layer.objects.active = obs[0]
+    bpy.ops.object.bake(type='AO', target='VERTEX_COLORS')
+    for o in obs:   # lift the floor so open surfaces stay bright: AO 0..1 -> 0.35..1, then back to linear
+        for d in o.data.color_attributes['AO'].data:
+            a = d.color[0]; v = .35 + .65 * a
+            d.color = (v, v, v, 1)
+
 def finish(root_name, parts, fname):
     root = bpy.data.objects.new(root_name, None); bpy.context.collection.objects.link(root)
     for p in parts: p.parent = root
+    bake_ao([p for p in parts if p.type == 'MESH' and not p.name.startswith('Spin')])
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, fname)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_apply=True,
                               export_texcoords=False, export_normals=True, export_animations=False,
+                              export_vertex_color='ACTIVE', export_all_vertex_colors=False,
                               export_materials='EXPORT', export_extras=False, use_selection=False)
     tris = sum(len(o.data.polygons) for o in parts if o.type == 'MESH')
     print(f'{fname}: {os.path.getsize(path)/1024:.0f} KB, {tris} faces')
@@ -259,6 +312,7 @@ def build_trainer():
     B.loft(can, const('Glass'), cap0=False, cap1=False, closed=False)
     B.lathe([(.04, -.04), (.04, .04)], V((0, -.05, 1.02)), V((1, 0, 0)), const('Dark'), seg=6)  # canopy frame bow (small)
     strut(B, V((-.5, .05, .62)), V((.5, .05, .62)), .03)
+    pilot(B, V((0, .35, .12)), .95)
     B.mark()
     # wing (one side, mirrored)
     surface(B, V((.45, 1.55, -.3)), V((1, 0, .09)), 4.7, (1.65, 1.1), .06,
@@ -298,6 +352,7 @@ def build_biplane():
     for y in (.75, -.55):
         B.lathe([(.27, -.02), (.27, .04)], V((0, y, .5)), V((0, 0, 1)), const('Dark'), seg=16)
         B.loft([[V((-.22, y + .32, .5)), V((.22, y + .32, .5))], [V((-.2, y + .22, .72)), V((.2, y + .22, .72))]], const('Glass'), cap0=False, cap1=False, closed=False)
+    pilot(B, V((0, -.62, -.1)), .95)
     B.mark()
     # wings: upper and lower, mirrored
     surface(B, V((0, 1.25, 1.45)), V((1, 0, .02)), 3.75, (1.2, 1.1), .05, lambda i, j, c: 'Trim' if abs(c.x) > 3.3 else 'Cream', t=.12, camber=.03, stations=[0, .3, .6, .85, .93, 1])
@@ -365,5 +420,84 @@ def build_jetliner():
     fans = [jet_fan('SpinFanL', V((-6.0, 4.15, -2.55)), .95), jet_fan('SpinFanR', V((6.0, 4.15, -2.55)), .95)]
     finish('Jetliner', [body] + fans, 'jetliner.glb')
 
+def build_seaplane():
+    """High-wing bush plane on twin floats (original design)."""
+    reset(); B = Builder()
+    keys = [(4.25, .35, .32, .32, .32, 2.0), (3.95, .35, .55, .55, .55, 2.0), (3.2, .38, .62, .62, .6, 2.2), (2.4, .45, .62, .78, .62, 2.8),
+            (1.2, .5, .64, .9, .6, 3.2), (-.6, .5, .6, .88, .56, 3.0), (-1.8, .55, .48, .72, .42, 2.6), (-3.4, .7, .3, .42, .22, 2.3),
+            (-4.9, .85, .12, .2, .1, 2.0), (-5.3, .88, .05, .1, .05, 2)]
+    def fus_m(i, j, c):
+        if c.y > 3.15: return 'Trim'                                              # cowling
+        if 2.0 < c.y < 2.55 and c.z > .95: return 'Glass'                           # windshield
+        if -.5 < c.y < 2.0 and c.z > .82 and abs(c.x) > .45: return 'Glass'        # cabin side windows
+        if abs(c.z - .3) < .09 and c.y < 3.15: return 'Trim'                        # cheat line
+        return 'Paint'
+    superellipse_body(B, keys, fus_m, seg=36)
+    pilot(B, V((-.27, .95, .35)), 1.0); pilot(B, V((.27, .95, .35)), 1.0)
+    for sx in (-1, 1):   # exhaust stacks
+        strut(B, V((sx * .5, 3.0, .05)), V((sx * .62, 2.75, -.2)), .05, 'Metal')
+    B.mark()
+    # high wing, struts, floats and their struts (one side, mirrored)
+    surface(B, V((0, 1.9, 1.36)), V((1, 0, .03)), 6.9, (1.8, 1.55), .02, lambda i, j, c: 'Trim' if abs(c.x) > 6.3 else 'Paint',
+            t=.14, camber=.035, stations=[0, .3, .6, .85, .93, 1], twist=(1.5, -1))
+    strut(B, V((.55, 1.45, -.05)), V((2.95, 1.55, 1.44)), .045, 'Paint', flat=.4)
+    strut(B, V((.55, .55, -.05)), V((2.95, .6, 1.44)), .045, 'Paint', flat=.4)
+    fl = [(3.9, -1.62, .05, .05, .05, 2), (3.6, -1.68, .28, .22, .18, 2.2), (2.8, -1.78, .4, .3, .32, 2.6), (1.0, -1.82, .42, .32, .4, 2.8),
+          (-.3, -1.82, .42, .32, .42, 2.8), (-.4, -1.78, .4, .32, .32, 2.6), (-2.4, -1.72, .3, .26, .22, 2.4), (-3.8, -1.66, .08, .1, .06, 2)]
+    superellipse_body(B, fl, lambda i, j, c: 'Trim' if c.z < -1.98 else 'Metal', seg=24, steps=3, cx=1.45)
+    strut(B, V((.42, 2.2, -.1)), V((1.45, 2.25, -1.48)), .05, 'Dark'); strut(B, V((.42, 2.2, -.1)), V((1.45, 1.2, -1.48)), .04, 'Dark')
+    strut(B, V((.42, -.1, -.05)), V((1.45, -.2, -1.48)), .05, 'Dark'); strut(B, V((.42, -.1, -.05)), V((1.45, .9, -1.48)), .04, 'Dark')
+    B.box(V((1.45, -3.85, -1.85)), (.04, .25, .3), 'Dark')   # water rudder
+    surface(B, V((.1, -3.9, .78)), V((1, 0, 0)), 2.1, (1.2, .75), .28, lambda i, j, c: 'Paint' if abs(c.x) < 1.7 else 'Trim', t=.09, camber=0)
+    nav_lights(B, V((-6.92, .6, 1.62)), V((6.92, .6, 1.62)))
+    B.mirror_x()
+    for y in (2.25, -.2):
+        strut(B, V((-1.45, y, -1.48)), V((1.45, y, -1.48)), .045, 'Dark')
+    surface(B, V((0, -3.35, .95)), V((0, -.4, 1)).normalized(), 1.75, (1.6, .75), .45, const('Trim'), t=.1, camber=0, cap_root=False)
+    surface(B, V((0, -4.4, .7)), V((0, -.5, -1)).normalized(), .45, (.7, .4), .3, const('Trim'), t=.08, camber=0, cap_root=False)
+    body = B.to_object('Body')
+    spin = propeller('SpinProp', V((0, 4.35, .35)), 1.25, blades=3, chord=.18, spinner=(.22, .45))
+    finish('Seaplane', [body, spin], 'seaplane.glb')
+
+def build_helicopter():
+    """Light turbine helicopter with skids (original design)."""
+    reset(); B = Builder()
+    keys = [(2.05, .1, .06, .06, .06, 2), (1.85, .1, .55, .58, .55, 2.0), (1.2, .18, .85, .95, .8, 2.1), (.2, .25, .9, 1.0, .82, 2.3),
+            (-.8, .3, .82, .95, .78, 2.5), (-1.6, .45, .55, .7, .5, 2.4), (-2.1, .58, .3, .38, .28, 2.2)]
+    def cab_m(i, j, c):
+        if c.y > .35 and c.z > -.3 and not (abs(c.x) < .06 and c.z > .2): return 'Glass'   # big front bubble, centre frame
+        if -.75 < c.y < .2 and .3 < c.z < .95 and abs(c.x) > .55: return 'Glass'          # door windows
+        if c.z < -.25: return 'Trim'
+        return 'Paint'
+    superellipse_body(B, keys, cab_m, seg=40)
+    pilot(B, V((.38, .85, -.55)), 1.05, )
+    # engine and transmission fairing on top
+    eng = [(.75, 1.1, .08, .06, .06, 2), (.45, 1.12, .42, .28, .12, 2.6), (-1.1, 1.12, .46, .32, .12, 2.8), (-1.9, 1.0, .28, .2, .1, 2.4), (-2.25, .95, .1, .08, .08, 2)]
+    superellipse_body(B, eng, lambda i, j, c: 'Dark' if c.y < -1.85 else 'Paint', seg=24, steps=3)
+    strut(B, V((0, 0, 1.3)), V((0, 0, 1.78)), .08, 'Metal')     # rotor mast
+    # tail boom
+    B.lathe([(.36, 0), (.3, 1.0), (.2, 3.0), (.14, 4.4), (.12, 4.7), (.001, 4.75)], V((0, -1.75, .62)), V((0, -1, .045)),
+            lambda i, j, c: 'Trim' if i == 1 else 'Paint', seg=20, cap0=False)
+    B.mark()
+    surface(B, V((.1, -5.0, .84)), V((1, 0, 0)), .8, (.5, .38), .12, lambda i, j, c: 'Paint' if abs(c.x) < .65 else 'Trim', t=.1, camber=0)
+    # skids and cross tubes
+    strut(B, V((1.0, 1.55, -1.3)), V((1.0, -1.55, -1.3)), .055, 'Metal', seg=10)
+    strut(B, V((1.0, 1.55, -1.3)), V((1.0, 1.95, -1.1)), .055, 'Metal', seg=10)
+    for y in (.95, -.8):
+        strut(B, V((1.0, y, -1.3)), V((.6, y, -.72)), .05, 'Metal', seg=10)
+    nav_lights(B, V((-.95, -5.2, .87)), V((.95, -5.2, .87)))
+    B.mirror_x()
+    for y in (.95, -.8):
+        strut(B, V((-.6, y, -.72)), V((.6, y, -.72)), .05, 'Metal', seg=10)
+    surface(B, V((0, -6.05, .85)), V((0, -.45, 1)).normalized(), 1.0, (.75, .4), .3, const('Trim'), t=.1, camber=0, cap_root=False)
+    surface(B, V((0, -6.05, .8)), V((0, -.45, -1)).normalized(), .55, (.6, .35), .3, const('Trim'), t=.1, camber=0, cap_root=False)
+    strut(B, V((0, -6.0, .45)), V((0, -6.3, .05)), .025, 'Metal')    # tail skid
+    body = B.to_object('Body')
+    main = rotor('SpinRotor', V((0, 0, 1.85)), V((0, 0, 1)), V((1, 0, 0)), 4.6, .3, blades=2, hub_r=.16)
+    tail = rotor('SpinTail', V((.24, -6.3, 1.0)), V((1, 0, 0)), V((0, 0, 1)), .72, .13, blades=2, hub_r=.06, t=.12)
+    finish('Helicopter', [body, main, tail], 'helicopter.glb')
+
 if __name__ == '__main__':
-    build_trainer(); build_biplane(); build_jetliner()
+    only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    for n, f in (('trainer', build_trainer), ('biplane', build_biplane), ('jetliner', build_jetliner), ('seaplane', build_seaplane), ('helicopter', build_helicopter)):
+        if not only or n in only: f()

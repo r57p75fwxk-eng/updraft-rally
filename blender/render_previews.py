@@ -31,7 +31,7 @@ def render(name, az=35, el=22, out=None, w=480, h=300, clear=True):
     sc.render.filepath = out or os.path.join(DIR, name + '.png')
     bpy.ops.render.render(write_still=True)
 
-for n in ['trainer', 'biplane', 'jetliner']:
+for n in (os.environ.get('PLANES') or 'trainer biplane jetliner seaplane helicopter').split():
     if views:
         for i, v in enumerate(views):
             az, el = map(float, v.split(','))

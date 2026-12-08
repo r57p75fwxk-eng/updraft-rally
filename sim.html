@@ -153,8 +153,20 @@ const Q = new URLSearchParams(location.search);
 const PREFIX = 'updraft-rally-v1-';
 const COLORS = ['#ff5a4e','#2ec4b6','#ffd23f','#b388ff','#ff8fd0','#8be36b'];
 // Plane models built in Blender (blender/build_planes.py) -> assets/planes/<id>.glb
-const PLANES = [{id:'trainer', name:'Sport trainer', span:7.4}, {id:'biplane', name:'Stunt biplane', span:7.4}, {id:'jetliner', name:'Jetliner', span:8.2}];
-const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => (PLANES.find(q => q.id === id) || PLANES[0]).name;
+// Each craft has its own size (span in metres, shrunk to fit the hoops but in real-life order) and handling:
+//  rx/ry  = how quickly it follows the tilt sideways / up-down (bigger = snappier)
+//  climb/sink = fastest climb / descent (course units per second; heavy craft climb slowly)
+//  bank = most it rolls in a turn (radians), roll = how fast it rolls, pitch = nose up/down with climb, yaw = nose into the turn
+//  heli = hovers level: tilts a little toward where it's going instead of banking, nose slightly down in forward flight
+// The hitbox is the same small point for every craft, so bigger models don't hit more hoops or more storms.
+const PLANES = [
+  {id:'trainer',    name:'Sport trainer', note:'all-rounder', span:8.8,  rx:5,   ry:5,   climb:9,   sink:9,   bank:.85, roll:6,   pitch:.12, yaw:.06},
+  {id:'biplane',    name:'Stunt biplane', note:'nimble',      span:7.8,  rx:6.5, ry:6,   climb:9,   sink:9,   bank:1.2, roll:11,  pitch:.18, yaw:.05},
+  {id:'seaplane',   name:'Seaplane',      note:'heavy floats', span:11, rx:3.8, ry:3.4, climb:1.25, sink:2,  bank:.6,  roll:3,   pitch:.1,  yaw:.07},
+  {id:'helicopter', name:'Helicopter',    note:'hovers, slides', span:9.8, rx:5.8, ry:6.5, climb:2.2, sink:2.6, bank:.22, roll:4, pitch:.05, yaw:0, heli:true},
+  {id:'jetliner',   name:'Jetliner',      note:'big and steady', span:12.6, rx:3.2, ry:2.8, climb:1.3, sink:1.8, bank:.45, roll:1.6, pitch:.06, yaw:.03}];
+const planeOf = id => PLANES.find(q => q.id === id) || PLANES[0];
+const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => planeOf(id).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -349,7 +361,9 @@ function tvMain(){
     for (const [id,p] of players) {
       const k = KB[id];
       if (k) { const sp = 2.2*dt; if (keys.has(k.lf)) p.tx -= sp*XR/1.2; if (keys.has(k.rt)) p.tx += sp*XR/1.2; if (keys.has(k.up)) p.ty += sp*YR/1.2; if (keys.has(k.dn)) p.ty -= sp*YR/1.2; p.tx = clamp(p.tx,-XR,XR); p.ty = clamp(p.ty,-YR,YR); }
-      const ox = p.x, oy = p.y; p.x += (p.tx - p.x) * Math.min(1, dt*5); p.y += (p.ty - p.y) * Math.min(1, dt*5);
+      const ox = p.x, oy = p.y, H = planeOf(p.plane);
+      p.x += (p.tx - p.x) * Math.min(1, dt*H.rx);
+      p.y += clamp((p.ty - p.y) * Math.min(1, dt*H.ry), -H.sink*dt, H.climb*dt); // heavy craft climb and dive more slowly
       p.vx += ((p.x - ox)/Math.max(dt,.001) - p.vx) * Math.min(1, dt*8); p.vy += ((p.y - oy)/Math.max(dt,.001) - p.vy) * Math.min(1, dt*8); p.wob = Math.max(0, p.wob - dt*2);
     }
     shake = Math.max(0, shake - dt*3);
@@ -624,7 +638,7 @@ function tvMain(){
     const T = planeTpl[id]; if (!T) { const g = makeSimplePlane(color); g.userData.plane = 'simple'; return g; }
     const g = new THREE.Group(), body = new THREE.Group(), m = T.m.clone(true), spins = []; g.add(body); body.add(m);
     m.scale.setScalar(T.s); m.position.copy(T.c).multiplyScalar(-T.s);
-    let trim = null; m.traverse(o => { if (o.name.startsWith('Spin')) spins.push(o); if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
+    let trim = null; m.traverse(o => { if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
     g.userData = { body, spins, plane: id }; scene.add(g); return g;
   }
   const ringMatProto = M(0xffc23d, { emissive: 0xff9a00, emissiveIntensity: .55, roughness: .3, metalness: .6 });
@@ -669,7 +683,7 @@ function tvMain(){
     return k;
   }
   const meshes = new Map(), planes3 = new Map();
-  let rigZ = 0, curV = 0, camPos = null; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
+  let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
   const proj = (x, y, z) => { vtmp.copy(W3(x, y, rigZ - z*ZS)).project(camera); return { X: (vtmp.x + 1)/2*W, Y: (1 - vtmp.y)/2*H, s: 1, behind: vtmp.z > 1 }; };
   function draw(t){
     const dt = Math.min(.05, t - (draw.lt || t)); draw.lt = t;
@@ -680,10 +694,15 @@ function tvMain(){
     for (const p of ps) {
       let g = planes3.get(p.id); if (g && g.userData.plane !== p.plane && planeTpl[p.plane]) { scene.remove(g); g = null; }
       if (!g) { g = makePlane(p.color, p.plane); planes3.set(p.id, g); }
-      g.position.copy(W3(p.x, p.y, rigZ)); g.position.y += Math.sin(t*2 + p.x)*.3;
-      g.rotation.set(0, yawAt(rigZ) - p.vx*.06, 0);
-      g.userData.body.rotation.set(clamp(p.vy*.12, -.35, .35), 0, clamp(-p.vx*.35, -.9, .9) + Math.sin(t*20)*p.wob*.25);
-      for (const sp of g.userData.spins) sp.rotation.z += dt*60;
+      const H = planeOf(p.plane), u = g.userData, k = Math.min(1, dt*H.roll);
+      g.position.copy(W3(p.x, p.y, rigZ)); g.position.y += H.heli ? Math.sin(t*1.3 + p.x)*.25 + Math.sin(t*3.1)*.08 : Math.sin(t*2 + p.x)*.3*(H.span > 10 ? .6 : 1);
+      g.rotation.set(0, yawAt(rigZ) - p.vx*H.yaw, 0);
+      // roll and pitch ease toward their targets at each craft's own rate (a jetliner rolls slowly, a biplane snaps over)
+      u.roll = (u.roll || 0) + (clamp(-p.vx*(H.heli ? .12 : .35), -H.bank, H.bank) - (u.roll || 0))*k;
+      const pt = H.heli ? -.09 - clamp(Math.abs(p.vx)*.03, 0, .06) + clamp(p.vy*H.pitch, -.08, .08) : clamp(p.vy*H.pitch, -.35, .35);
+      u.pitch = (u.pitch || 0) + (pt - (u.pitch || 0))*Math.min(1, dt*(H.heli ? 3 : H.roll*.8));
+      u.body.rotation.set(u.pitch, 0, u.roll + Math.sin(t*20)*p.wob*.25);
+      for (const sp of u.spins) sp.rotation[sp.userData.axis || 'z'] += dt*(sp.userData.rate || 60);
     }
     // course objects
     const seen = new Set();
@@ -715,7 +734,11 @@ function tvMain(){
     musicTick(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
     // camera behind the group
     const ax = ps.length ? ps.reduce((a, p) => a + p.x, 0)/ps.length : Math.sin(t*.4)*.5, ay = ps.length ? ps.reduce((a, p) => a + p.y, 0)/ps.length : 0;
-    const want = W3(ax*.5, ay*.5 + .55, rigZ + 30);
+    // chase camera: close behind so the planes look big, backing off only as far as needed to keep every pilot in view
+    const tv = Math.tan(camera.fov*Math.PI/360);
+    const need = ps.length ? Math.max(...ps.map(p => Math.max((Math.abs(p.x - ax*.5)*XS + 7)/(tv*camera.aspect*.85), (Math.abs(p.y - ay*.5)*YS + 4)/(tv*.85)))) : 0;
+    camD += (clamp(need, 15, 34) - camD)*Math.min(1, dt*1.5);
+    const want = W3(ax*.5, ay*.5 + .3*camD/15, rigZ + camD);
     if (!camPos) camPos = want.clone(); camPos.x += (want.x - camPos.x)*Math.min(1, dt*3); camPos.y += (want.y - camPos.y)*Math.min(1, dt*3); camPos.z = want.z;
     camera.position.copy(camPos); if (shake) camera.position.add(vtmp.set((Math.random() - .5)*shake*1.5, (Math.random() - .5)*shake*1.5, 0));
     look.copy(W3(ax*.45, ay*.35, rigZ - 70)); camera.lookAt(look);
@@ -734,7 +757,7 @@ function tvMain(){
   }
 
   renderLobby(); startPeer(); requestAnimationFrame(frame);
-  window.__game = { players, get state(){ return state; }, startRound, objs: () => objs };
+  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs };
 }
 
 /* ================= PHONE CONTROLLER ================= */
@@ -747,7 +770,7 @@ function phoneMain(){
   for (const id of ['swap','flipx','flipy']) { $(id).setAttribute('aria-pressed', store.get('ur-' + id) === '1'); $(id).onclick = () => { const v = !on(id); $(id).setAttribute('aria-pressed', v); store.set('ur-' + id, v ? '1' : '0'); }; }
   let peer = null, conn = null, raw = null, base = {b:0, g:0}, out = {x:0, y:0}, gotMotion = false, touch = null, wantCenter = true;
   let plane = planeOk(store.get('ur-plane'));
-  function showPlanes(){ $('planes').innerHTML = PLANES.map(q => `<button data-p="${q.id}" aria-pressed="${q.id === plane}"><img src="assets/planes/${q.id}.png" alt="">${esc(q.name)}</button>`).join(''); }
+  function showPlanes(){ $('planes').innerHTML = PLANES.map(q => `<button data-p="${q.id}" aria-pressed="${q.id === plane}"><img src="assets/planes/${q.id}.png" alt="">${esc(q.name)}<small style="opacity:.7">${esc(q.note)}</small></button>`).join(''); }
   $('planes').onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; plane = planeOk(b.dataset.p); store.set('ur-plane', plane); showPlanes(); if (conn && conn.open) conn.send({t:'plane', plane}); };
   showPlanes();
 
