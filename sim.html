@@ -569,7 +569,9 @@ function tvMain(){
   // Blender-rendered sky panorama (assets/world/sky.jpg, blender/build_scenery.py). The sun sits at the middle of the
   // picture, so the panorama is turned to put it at the game's sun direction. The shader sky above shows until it loads.
   new THREE.TextureLoader().load('assets/world/sky.jpg', tx => { tx.mapping = THREE.EquirectangularReflectionMapping; tx.colorSpace = THREE.SRGBColorSpace;
-    scene.background = tx; scene.backgroundRotation.set(0, Math.atan2(-sunDir.z, sunDir.x), 0); scene.backgroundIntensity = 1.25; sky3.visible = false; });
+    scene.background = tx; scene.backgroundRotation.set(0, Math.atan2(-sunDir.z, sunDir.x), 0); scene.backgroundIntensity = 1.25; sky3.visible = false;
+    // reflections on the lake: the same panorama, turned the same way
+    const ref = pmrem.fromEquirectangular(tx).texture; Object.assign(water.material, { envMap: ref, envMapIntensity: 1.2, envMapRotation: new THREE.Euler(0, Math.atan2(-sunDir.z, sunDir.x), 0) }); water.material.needsUpdate = true; });
   scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x5a6a42, 1.3));
   const sunL = new THREE.DirectionalLight(0xffd2a1, 3.2); sunL.castShadow = true; sunL.shadow.mapSize.set(2048, 2048);
   Object.assign(sunL.shadow.camera, { left:-150, right:150, top:150, bottom:-150, near:10, far:1400 }); sunL.shadow.bias = -0.0004; scene.add(sunL, sunL.target);
@@ -586,6 +588,10 @@ function tvMain(){
   const W3 = (x, y, Z) => new THREE.Vector3(pathX(Z) + x*XS, altS(Z) + y*YS, Z);
   const CW = 4200, CD = 2400, SX = 140, SZ = 80;
   const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0 });
+  // Blender-baked seamless ground detail (clumps, blades, pebbles) and bumps, tiled every 24 m over the valley colours
+  const texL = new THREE.TextureLoader(), tile = (url, srgb, rx, ry, cb) => texL.load(url, t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; cb(t); });
+  tile('assets/world/ground-detail.jpg', true, CW/24, CD/24, t => { groundMat.map = t; groundMat.color.setScalar(1.3); groundMat.needsUpdate = true; });
+  tile('assets/world/ground-normal.jpg', false, CW/24, CD/24, t => { groundMat.normalMap = t; groundMat.normalScale.set(.9, .9); groundMat.needsUpdate = true; });
   const cGrass = new THREE.Color(0x6f8f3e), cForest = new THREE.Color(0x2f4d23), cRock = new THREE.Color(0x7d7468), cSnow = new THREE.Color(0xf2f0ea), cSand = new THREE.Color(0xc2b28a), tmpC = new THREE.Color();
   const treeGeo = new THREE.ConeGeometry(5, 18, 6); treeGeo.translate(0, 9, 0);
   const treeMat = new THREE.MeshStandardMaterial({ color: 0x3f6b2c, roughness: 1, flatShading: true });
@@ -601,7 +607,9 @@ function tvMain(){
     ch.trees.count = n; ch.trees.instanceMatrix.needsUpdate = true; ch.trees.computeBoundingSphere();
   }
   for (let i = 0; i < 3; i++) { const geo = new THREE.PlaneGeometry(CW, CD, SX, SZ); geo.rotateX(-Math.PI/2); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count*3), 3)); const mesh = new THREE.Mesh(geo, groundMat); mesh.receiveShadow = true; scene.add(mesh); const trees = new THREE.InstancedMesh(treeGeo, treeMat, 1400); trees.receiveShadow = true; scene.add(trees); const ch = { geo, mesh, trees }; chunks.push(ch); buildChunk(ch, 600 - i*CD); }
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x2b5876, roughness: .12, metalness: .25, transparent: true, opacity: .92 })); water.rotation.x = -Math.PI/2; water.position.y = 2; water.receiveShadow = true; scene.add(water);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x2b5876, roughness: .12, metalness: .25, transparent: true, opacity: .92 }));
+  // lake surface: Blender-baked ripple normals (scrolling with the wind) and the Blender sky reflected in it
+  tile('assets/world/water-normal.jpg', false, 12000/60, 12000/60, t => { Object.assign(water.material, { normalMap: t, color: new THREE.Color(0x1d4660), roughness: .06, metalness: .05, opacity: .95 }); water.material.normalScale.set(.45, .45); water.material.needsUpdate = true; }); water.rotation.x = -Math.PI/2; water.position.y = 2; water.receiveShadow = true; scene.add(water);
   const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256; const g2 = ccv.getContext('2d');
   for (let i = 0; i < 26; i++) { const x = 60 + Math.random()*136, y = 90 + Math.random()*70, r = 30 + Math.random()*50, gr = g2.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0,'rgba(255,255,255,.55)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g2.fillStyle = gr; g2.fillRect(0, 0, 256, 256); }
   const cloudTex = new THREE.CanvasTexture(ccv); cloudTex.colorSpace = THREE.SRGBColorSpace;
@@ -725,6 +733,9 @@ function tvMain(){
     if (n === 'tree-lo') { let geo = null; gl.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); for (const ch of chunks) { ch.trees.geometry = geo; ch.trees.material = mat; } }
   }, undefined, e => console.warn('scenery model failed to load', n, e));
+  // far snowy mountain range built in Blender: a ring round the horizon that travels with the player
+  let mountains = null;
+  gltfLoader.load('assets/world/mountains.glb', gl => { mountains = gl.scene; mountains.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } }); scene.add(mountains); });
   function worldModel(g, n){ const T = worldTpl[n]; if (!T) return null; const m = T.clone(true); g.add(m); return m; }
   const meshes = new Map(), planes3 = new Map();
   let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
@@ -791,6 +802,8 @@ function tvMain(){
     // world housekeeping
     const anchor = W3(0, 0, rigZ); sunL.position.copy(anchor).addScaledVector(sunDir, 700); sunL.target.position.copy(anchor);
     water.position.x = anchor.x; water.position.z = anchor.z;
+    const wn = water.material.normalMap; if (wn) wn.offset.set(anchor.x/60 + t*.012, -anchor.z/60 + t*.02); // ripples stay put on the water and drift with the wind
+    if (mountains) mountains.position.set(anchor.x, 0, anchor.z);
     for (const ch of chunks) if (ch.z0 - CD > rigZ + 400) { const minZ = Math.min(...chunks.map(c => c.z0)); buildChunk(ch, minZ - CD); }
     for (const c of skyClouds) if (c.position.z > rigZ + 500) { c.position.z -= 7000; c.position.x = pathX(c.position.z) + (Math.random() - .5)*4000; }
     renderer.render(scene, camera);
@@ -802,7 +815,7 @@ function tvMain(){
   }
 
   renderLobby(); startPeer(); requestAnimationFrame(frame);
-  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, three: { scene, renderer, sunDir, THREE } };
+  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, three: { scene, renderer, sunDir, THREE, height, pathX } };
 }
 
 /* ================= PHONE CONTROLLER ================= */

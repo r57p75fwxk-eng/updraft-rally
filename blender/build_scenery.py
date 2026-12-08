@@ -414,8 +414,104 @@ def build_storm():
     bake(obs, dist=.4, floor=.45, samples=32)
     export('storm.glb', obs + [bolt, rain])
 
+# ---------------------------------------------------------------- seamless surface textures (ground detail + water ripples)
+def periodic_noise(nt, uv, scale, detail=6, rough=.55, ntype='FBM', distortion=0.0, seed=0.0):
+    """4D noise wrapped round a torus, so the baked picture tiles seamlessly in both directions."""
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ'); nt.links.new(uv, sep.inputs[0])
+    def m(op, a, b=None, v=None):
+        n = nt.nodes.new('ShaderNodeMath'); n.operation = op
+        nt.links.new(a, n.inputs[0]) if not isinstance(a, (int, float)) else n.inputs[0].__setattr__('default_value', a)
+        if b is not None: nt.links.new(b, n.inputs[1])
+        if v is not None: n.inputs[1].default_value = v
+        return n.outputs[0]
+    R = scale / (2 * math.pi)
+    u = m('MULTIPLY', sep.outputs[0], v=2 * math.pi); w = m('MULTIPLY', sep.outputs[1], v=2 * math.pi)
+    cu, su, cw, sw = m('COSINE', u), m('SINE', u), m('COSINE', w), m('SINE', w)
+    comb = nt.nodes.new('ShaderNodeCombineXYZ')
+    for i, sock in enumerate((cu, su, cw)): nt.links.new(m('MULTIPLY', sock, v=R), comb.inputs[i])
+    nz = nt.nodes.new('ShaderNodeTexNoise'); nz.noise_dimensions = '4D'; nz.noise_type = ntype
+    nt.links.new(comb.outputs[0], nz.inputs['Vector']); nt.links.new(m('ADD', m('MULTIPLY', sw, v=R), v=seed), nz.inputs['W'])
+    nz.inputs['Scale'].default_value = 1.0; nz.inputs['Detail'].default_value = detail; nz.inputs['Roughness'].default_value = rough
+    nz.inputs['Distortion'].default_value = distortion
+    return nz.outputs['Fac']
+
+def bake_tile(fname, build, size=512, kind='EMIT'):
+    """Bake a material onto a 1x1 plane into a square image (EMIT = colour, NORMAL = tangent normal map)."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 4
+    bpy.ops.mesh.primitive_plane_add(size=1); ob = bpy.context.object
+    mt = bpy.data.materials.new('Tile'); mt.use_nodes = True; nt = mt.node_tree; ob.data.materials.append(mt)
+    uv = nt.nodes.new('ShaderNodeTexCoord').outputs['UV']
+    build(nt, uv)
+    img = bpy.data.images.new(fname, size, size, float_buffer=False); img.colorspace_settings.name = 'sRGB' if kind == 'EMIT' else 'Non-Color'
+    tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = img; nt.nodes.active = tn
+    ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    if kind == 'NORMAL': sc.render.bake.normal_space = 'TANGENT'
+    bpy.ops.object.bake(type=kind)
+    os.makedirs(OUT, exist_ok=True); img.filepath_raw = os.path.join(OUT, fname); img.file_format = 'JPEG'; img.save()
+    print(fname, 'done')
+
+def build_textures():
+    def ground_col(nt, uv):
+        # neutral (near white) detail the game multiplies with its grass/forest/rock/snow colours: clumps, blades and pebbles
+        clump = periodic_noise(nt, uv, 6, 8, .6); fine = periodic_noise(nt, uv, 48, 4, .7, seed=3)
+        mix = nt.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'; mix.inputs['Factor'].default_value = .6
+        r1 = nt.nodes.new('ShaderNodeValToRGB'); r1.color_ramp.elements[0].color = (.62, .66, .55, 1); r1.color_ramp.elements[1].color = (1, 1, .93, 1)
+        r1.color_ramp.elements[0].position = .3; r1.color_ramp.elements[1].position = .7
+        r2 = nt.nodes.new('ShaderNodeValToRGB'); r2.color_ramp.elements[0].color = (.75, .75, .72, 1); r2.color_ramp.elements[0].position = .35; r2.color_ramp.elements[1].position = .65
+        nt.links.new(clump, r1.inputs[0]); nt.links.new(fine, r2.inputs[0])
+        nt.links.new(r1.outputs[0], mix.inputs['A']); nt.links.new(r2.outputs[0], mix.inputs['B'])
+        em = nt.nodes.new('ShaderNodeEmission'); nt.links.new(mix.outputs['Result'], em.inputs[0])
+        nt.links.new(em.outputs[0], nt.nodes['Material Output'].inputs[0])
+    def ground_nrm(nt, uv):
+        h = periodic_noise(nt, uv, 40, 6, .65, seed=3); h2 = periodic_noise(nt, uv, 8, 6, .6, 'RIDGED_MULTIFRACTAL')
+        add = nt.nodes.new('ShaderNodeMath'); add.operation = 'ADD'; nt.links.new(h, add.inputs[0]); nt.links.new(h2, add.inputs[1])
+        bump = nt.nodes.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .6; bump.inputs['Distance'].default_value = .02
+        nt.links.new(add.outputs[0], bump.inputs['Height']); nt.links.new(bump.outputs[0], nt.nodes['Principled BSDF'].inputs['Normal'])
+    def water_nrm(nt, uv):
+        # wind ripples: stretched long swells plus small chop
+        sw = periodic_noise(nt, uv, 5, 3, .5, distortion=.6); ch = periodic_noise(nt, uv, 22, 5, .6, seed=8)
+        add = nt.nodes.new('ShaderNodeMath'); add.operation = 'MULTIPLY_ADD'; add.inputs[1].default_value = .45
+        nt.links.new(ch, add.inputs[0]); nt.links.new(sw, add.inputs[2])
+        bump = nt.nodes.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = .5; bump.inputs['Distance'].default_value = .03
+        nt.links.new(add.outputs[0], bump.inputs['Height']); nt.links.new(bump.outputs[0], nt.nodes['Principled BSDF'].inputs['Normal'])
+    bake_tile('ground-detail.jpg', ground_col, 512, 'EMIT')
+    bake_tile('ground-normal.jpg', ground_nrm, 512, 'NORMAL')
+    bake_tile('water-normal.jpg', water_nrm, 512, 'NORMAL')
+
+# ---------------------------------------------------------------- far mountain range
+def build_mountains():
+    """A ring of snowy peaks 3.6-5.6 km out that follows the player round the horizon (unit: metres)."""
+    reset()
+    col('MForest', 0x2f4a2a, .2, .004); col('MRock', 0x7a7266, .2, .006); col('MRockDark', 0x5b554c, .2, .006); col('MSnow', 0xf2f3f5, .05, .003)
+    NA, NR, R0, R1 = 360, 30, 3600, 5600
+    bm = bmesh.new(); rows = []
+    for j in range(NR + 1):
+        t = j / NR; r = R0 + (R1 - R0) * t; row = []
+        for i in range(NA):
+            a = 2 * math.pi * i / NA; x, y = math.cos(a) * r, math.sin(a) * r
+            p = V((x / 1400, y / 1400, 0))
+            ridge = noise.ridged_multi_fractal(p, 1.0, 2.1, 6, .9, 2.0)          # sharp crests
+            base = noise.fractal(V((x / 3000, y / 3000, 5)), .8, 2.0, 4)
+            env = math.sin(math.pi * min(1, t * 1.25)) ** .8                     # rise from the valley, fall away behind
+            h = max(0, (ridge * 520 + base * 320 + 260) * env)
+            row.append(bm.verts.new(V((x, y, h - 40))))
+        rows.append(row)
+    for j in range(NR):
+        for i in range(NA):
+            bm.faces.new((rows[j][i], rows[j][(i + 1) % NA], rows[j + 1][(i + 1) % NA], rows[j + 1][i]))
+    me = bpy.data.meshes.new('Mountains'); bm.to_mesh(me); bm.free()
+    for m in ('MForest', 'MRock', 'MRockDark', 'MSnow'): me.materials.append(bp.MATS[m])
+    ob = bpy.data.objects.new('Mountains', me); bpy.context.collection.objects.link(ob)
+    for poly in me.polygons:
+        z = poly.center.z + 60 * noise.noise(poly.center / 300); steep = 1 - poly.normal.z
+        poly.material_index = 3 if z > 620 - 260 * steep else 0 if z < 180 and steep < .35 else 2 if steep > .45 else 1
+        poly.use_smooth = True
+    paint(ob, 6); bake([ob], dist=300, floor=.5, samples=16)
+    export('mountains.glb', [ob])
+
 if __name__ == '__main__':
     only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     for n, f in (('tree', build_tree), ('treelo', build_tree_lo), ('tower', build_tower), ('hill', build_hill),
-                 ('keev', build_keevquatch), ('sky', build_sky), ('clouds', build_clouds), ('hoop', build_hoop), ('storm', build_storm)):
+                 ('keev', build_keevquatch), ('sky', build_sky), ('clouds', build_clouds), ('hoop', build_hoop), ('storm', build_storm), ('textures', build_textures), ('mountains', build_mountains)):
         if not only or n in only: f()
