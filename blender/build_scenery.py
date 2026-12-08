@@ -53,7 +53,7 @@ def paint(ob, seed=0):
             k = 1 + jit * noise.noise(p * fr + V((seed, seed * 2, 0)))
             ca.data[li].color = (c[0] * k, c[1] * k, c[2] * k, 1)
 
-def bake(obs, dist=.25, floor=.3, samples=48):
+def bake(obs, dist=.25, floor=.3, samples=48, keep_mats=False):
     """Bake ambient occlusion with Cycles and multiply it into the vertex colours; then use one plain material."""
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = samples
@@ -72,7 +72,7 @@ def bake(obs, dist=.25, floor=.3, samples=48):
         me.color_attributes.remove(cA)
         me.color_attributes.active_color = me.color_attributes['Col']; me.color_attributes.render_color_index = me.color_attributes.active_color_index
         keep = [m for m in me.materials if m.name.startswith('Glow')]
-        if not keep:
+        if not keep and not keep_mats:
             me.materials.clear(); me.materials.append(bp.MATS['Scenery'])
 
 def export(fname, obs):
@@ -354,8 +354,68 @@ def build_clouds(n=3):
         sc.render.filepath = os.path.join(OUT, f'cloud{k}.png'); bpy.ops.render.render(write_still=True)
         print(f'cloud{k}.png done')
 
+# ---------------------------------------------------------------- gold hoop
+def build_hoop():
+    """Gold hoop, radius 1 (the game scales it to the hoop size). Ring faces the flight direction.
+    Keeps real metal materials (the game lights it green or orange when you fly through) with baked AO."""
+    reset()
+    col('Gold', 0xffc23d, .06, 3, rough=.25); col('Band', 0xd9822a, .05, 3, rough=.35); col('Rivet', 0xfff0b0, .02, 3, rough=.2)
+    for n, m in (('Gold', .85), ('Band', .7), ('Rivet', .9)): bp.MATS[n].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = m
+    bpy.ops.mesh.primitive_torus_add(major_radius=1, minor_radius=.09, major_segments=72, minor_segments=18, rotation=(math.pi / 2, 0, 0))
+    ring = bpy.context.object; ring.name = 'Ring'; ring.data.materials.append(bp.MATS['Gold'])
+    for poly in ring.data.polygons: poly.use_smooth = True
+    B = Builder()
+    for k in range(16):   # raised bands around the tube, every other one with rivets
+        a = 2 * math.pi * k / 16; c = V((math.cos(a), 0, math.sin(a))); tng = V((-math.sin(a), 0, math.cos(a)))
+        B.lathe([(.094, -.035), (.108, -.025), (.11, 0), (.108, .025), (.094, .035)], c, tng, const('Band'), seg=18)
+        if k % 2 == 0:
+            for j in range(6):
+                b = 2 * math.pi * j / 6; out = c * math.cos(b) + V((0, 1, 0)) * math.sin(b)
+                B.lathe([(.001, -.008), (.012, 0), (.001, .008)], c + out * .112, out, const('Rivet'), seg=6)
+    bands = B.to_object('Bands', sharp=.9)
+    for n in ('Gold', 'Band', 'Rivet'): PAL[n] = ((1, 1, 1), PAL[n][1] * .5, PAL[n][2])   # vertex colour = shading only; the metal keeps its colour
+    paint(ring, 1); paint(bands, 2); bake([ring, bands], dist=.12, floor=.55, samples=32, keep_mats=True)
+    export('hoop.glb', [ring, bands])
+
+# ---------------------------------------------------------------- storm cloud
+def build_storm():
+    """Dark thunderhead about 2 wide (the game scales it to the storm size), with a lightning bolt and rain streaks."""
+    reset()
+    col('StormTop', 0x8f8aa8, .18, 3); col('StormMid', 0x5d5878, .18, 3); col('StormBase', 0x48435f, .15, 3)
+    bp.mat('GlowBolt', srgb(0xffd23a), 0, .4, emit=srgb(0xffd84d)); bp.mat('GlowRain', srgb(0x9fb4d8), 0, .3, alpha=.4)
+    rng = random.Random(3); obs = []
+    bm = bmesh.new()
+    puffs = [(-.75, 0, .05, .5), (-.3, .1, .2, .62), (.25, -.05, .25, .68), (.75, .05, .08, .5), (0, .1, -.12, .55),
+             (-.45, -.25, -.05, .45), (.45, .25, -.02, .45), (.05, -.2, .5, .45), (-.25, .15, .55, .38), (.95, -.1, -.1, .35), (-1.0, .1, -.15, .33)]
+    for x, y, z, r in puffs:
+        g = bmesh.ops.create_icosphere(bm, subdivisions=3, radius=r)['verts']
+        for v in g:
+            p = v.co.copy(); n = p.normalized()
+            k = 1 + .14 * noise.noise(p * 3.2 + V((x * 5, y, z))) + .06 * noise.noise(p * 9)
+            v.co = V((x, y, z)) + V((p.x, p.y, p.z * (.8 if p.z < 0 else 1.0))) * k
+    me = bpy.data.meshes.new('Storm'); bm.to_mesh(me); bm.free()
+    for m in ('StormTop', 'StormMid', 'StormBase'): me.materials.append(bp.MATS[m])
+    cloud = bpy.data.objects.new('Storm', me); bpy.context.collection.objects.link(cloud)
+    for poly in me.polygons:
+        z = poly.center.z + .08 * noise.noise(poly.center * 4)
+        poly.material_index = 0 if z > .35 else 1 if z > -.1 else 2; poly.use_smooth = True
+    obs.append(cloud)
+    # zig-zag lightning bolt (origin at the cloud centre so the game can show and hide it)
+    B = Builder(); pts = [V((.05, 0, -.4)), V((-.12, 0, -.75)), V((.08, 0, -.8)), V((-.1, 0, -1.15)), V((.1, 0, -1.2)), V((-.05, 0, -1.6))]
+    for a, b in zip(pts, pts[1:]): bp.strut(B, a, b, .035, 'GlowBolt', seg=6, flat=.45)
+    bolt = B.to_object('Bolt', origin=V((0, 0, 0)), sharp=1.2)
+    # rain streaks (the game slides them down)
+    B = Builder()
+    for k in range(70):
+        x, y = rng.uniform(-.95, .95), rng.uniform(-.4, .4); z = rng.uniform(-1.15, -.45)
+        bp.strut(B, V((x, y, z)), V((x + .03, y, z - .22)), .006, 'GlowRain', seg=4)
+    rain = B.to_object('Rain', origin=V((0, 0, 0)), sharp=1.2)
+    for o in obs: paint(o, 3)
+    bake(obs, dist=.4, floor=.45, samples=32)
+    export('storm.glb', obs + [bolt, rain])
+
 if __name__ == '__main__':
     only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     for n, f in (('tree', build_tree), ('treelo', build_tree_lo), ('tower', build_tower), ('hill', build_hill),
-                 ('keev', build_keevquatch), ('sky', build_sky), ('clouds', build_clouds)):
+                 ('keev', build_keevquatch), ('sky', build_sky), ('clouds', build_clouds), ('hoop', build_hoop), ('storm', build_storm)):
         if not only or n in only: f()

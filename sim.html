@@ -662,7 +662,12 @@ function tvMain(){
   function labelSprite(txt){ const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const x = c.getContext('2d'); x.font = '800 84px "Baloo 2",sans-serif'; x.textAlign = 'center'; x.lineWidth = 12; x.strokeStyle = 'rgba(40,20,0,.7)'; x.strokeText(txt, 512, 96); x.fillStyle = '#ffe07a'; x.fillText(txt, 512, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, fog: false })); s.scale.set(4, 1, 1); return s; }
   function makeObj(o){
     const g = new THREE.Group(); g.userData.kind = o.k;
-    if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
+    if (o.k === 'ring' && worldTpl.hoop) { // Blender-built gold hoop, scaled to the hoop size; its own material so it can light up green/orange
+      const h = worldTpl.hoop.clone(true), ring = h.getObjectByName('Ring'); h.scale.setScalar(o.r*XS); g.add(h);
+      ring.material = ring.material.clone(); Object.assign(ring.material, { emissive: new THREE.Color(0xff9a00), emissiveIntensity: .45 }); g.userData.m = ring; }
+    else if (o.k === 'storm' && worldTpl.storm) { // Blender-built thunderhead with lightning bolt and rain
+      const c = worldTpl.storm.clone(true); c.scale.setScalar(o.r*XS); g.add(c); g.userData.bolt = c.getObjectByName('Bolt'); g.userData.rain = c.getObjectByName('Rain'); }
+    else if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
     else if (o.k === 'storm') { for (const [x,y,z,r] of [[-.5,.1,0,.6],[0,-.1,.2,.75],[.55,.05,-.1,.55],[.1,.35,0,.5],[-.2,-.3,-.2,.45]]) { const s = new THREE.Mesh(sphG, stormM); s.position.set(x*o.r*XS*1.2, y*o.r*XS, z*o.r*XS); s.scale.setScalar(r*o.r*XS); g.add(s); }
       const bolt = new THREE.Group(); for (const [x,y,a] of [[0,-.6,.3],[-.1,-.95,-.3],[.05,-1.3,.3]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.08, .45, .08), boltM); b.position.set(x*o.r*XS, y*o.r*XS, 0); b.rotation.z = a; b.scale.setScalar(o.r*XS); bolt.add(b); } g.add(bolt); g.userData.bolt = bolt; }
     else if (o.k === 'tree' && worldModel(g, 'tree')) {}
@@ -712,9 +717,11 @@ function tvMain(){
   }
   // Blender-built scenery (assets/world/*.glb from blender/build_scenery.py). Until each loads, the simple shapes above stand in.
   const worldTpl = {};
-  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
+  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch', 'hoop', 'storm']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
     gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = n !== 'tree-lo'; o.receiveShadow = true; } });
     worldTpl[n] = gl.scene;
+    if (n === 'hoop') gl.scene.traverse(o => { if (o.isMesh) Object.assign(o.material, { envMap, envMapIntensity: 1.1 }); });
+    if (n === 'storm') gl.scene.traverse(o => { if (o.isMesh && o.name === 'Rain') { Object.assign(o.material, { transparent: true, opacity: .35, depthWrite: false }); o.castShadow = false; } if (o.isMesh && o.name === 'Bolt') o.castShadow = false; if (o.isMesh && o.name.startsWith('Storm')) { o.material = o.material.clone(); Object.assign(o.material, { emissive: new THREE.Color(0x3a3456), roughness: 1 }); } });
     if (n === 'tree-lo') { let geo = null; gl.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); for (const ch of chunks) { ch.trees.geometry = geo; ch.trees.material = mat; } }
   }, undefined, e => console.warn('scenery model failed to load', n, e));
@@ -747,7 +754,7 @@ function tvMain(){
       if (o.z > 105) continue;
       let g = meshes.get(o); if (!g) { g = makeObj(o); meshes.set(o, g); } seen.add(o);
       const Zw = rigZ - o.z*ZS, yaw = yawAt(Zw);
-      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') g.userData.bolt.visible = Math.sin(t*9 + o.x*5) > .6; }
+      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') { g.userData.bolt.visible = Math.sin(t*9 + o.x*5) > .6; if (g.userData.rain) g.userData.rain.position.y = -((t*1.6 + o.x) % 1)*.25; } }
       else {
         const wx = pathX(Zw) + o.x*XS, base = height(wx, Zw) - 2, top = altS(Zw) + o.top*YS, h = Math.max(4, top - base), hw = o.w/2*XS;
         g.position.set(wx, base, Zw); g.rotation.y = yaw + (o.k === 'moss' ? Math.PI : 0);
