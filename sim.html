@@ -157,14 +157,15 @@ const COLORS = ['#ff5a4e','#2ec4b6','#ffd23f','#b388ff','#ff8fd0','#8be36b'];
 //  rx/ry  = how quickly it follows the tilt sideways / up-down (bigger = snappier)
 //  climb/sink = fastest climb / descent (course units per second; heavy craft climb slowly)
 //  bank = most it rolls in a turn (radians), roll = how fast it rolls, pitch = nose up/down with climb, yaw = nose into the turn
+//  heavy = has momentum: it takes a moment to get moving and to stop (critically damped, so it never overshoots)
 //  heli = hovers level: tilts a little toward where it's going instead of banking, nose slightly down in forward flight
 // The hitbox is the same small point for every craft, so bigger models don't hit more hoops or more storms.
 const PLANES = [
   {id:'trainer',    name:'Sport trainer', note:'all-rounder', span:8.8,  rx:5,   ry:5,   climb:9,   sink:9,   bank:.85, roll:6,   pitch:.12, yaw:.06},
   {id:'biplane',    name:'Stunt biplane', note:'nimble',      span:7.8,  rx:6.5, ry:6,   climb:9,   sink:9,   bank:1.2, roll:11,  pitch:.18, yaw:.05},
-  {id:'seaplane',   name:'Seaplane',      note:'heavy floats', span:11, rx:3.8, ry:3.4, climb:1.25, sink:2,  bank:.6,  roll:3,   pitch:.1,  yaw:.07},
+  {id:'seaplane',   name:'Seaplane',      note:'heavy floats', span:14.5, rx:3.4, ry:3, climb:1.05, sink:1.7, bank:.5,  roll:2.2, pitch:.08, yaw:.07, heavy:true},
   {id:'helicopter', name:'Helicopter',    note:'hovers, slides', span:9.8, rx:5.8, ry:6.5, climb:2.2, sink:2.6, bank:.22, roll:4, pitch:.05, yaw:0, heli:true},
-  {id:'jetliner',   name:'Jetliner',      note:'big and steady', span:12.6, rx:3.2, ry:2.8, climb:1.3, sink:1.8, bank:.45, roll:1.6, pitch:.06, yaw:.03}];
+  {id:'jetliner',   name:'Jetliner',      note:'biggest, heaviest', span:18, rx:2.9, ry:2.6, climb:.95, sink:1.5, bank:.4, roll:1.2, pitch:.05, yaw:.03, heavy:true}];
 const planeOf = id => PLANES.find(q => q.id === id) || PLANES[0];
 const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => planeOf(id).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
@@ -362,8 +363,14 @@ function tvMain(){
       const k = KB[id];
       if (k) { const sp = 2.2*dt; if (keys.has(k.lf)) p.tx -= sp*XR/1.2; if (keys.has(k.rt)) p.tx += sp*XR/1.2; if (keys.has(k.up)) p.ty += sp*YR/1.2; if (keys.has(k.dn)) p.ty -= sp*YR/1.2; p.tx = clamp(p.tx,-XR,XR); p.ty = clamp(p.ty,-YR,YR); }
       const ox = p.x, oy = p.y, H = planeOf(p.plane);
-      p.x += (p.tx - p.x) * Math.min(1, dt*H.rx);
-      p.y += clamp((p.ty - p.y) * Math.min(1, dt*H.ry), -H.sink*dt, H.climb*dt); // heavy craft climb and dive more slowly
+      if (H.heavy) { // momentum: accelerate toward the tilt target, then ease to a stop
+        p.hx = (p.hx || 0) + ((p.tx - p.x)*H.rx*H.rx - 2*H.rx*(p.hx || 0))*dt; p.x += p.hx*dt;
+        p.hy = clamp((p.hy || 0) + ((p.ty - p.y)*H.ry*H.ry - 2*H.ry*(p.hy || 0))*dt, -H.sink, H.climb); p.y += p.hy*dt;
+        p.x = clamp(p.x, -XR, XR); p.y = clamp(p.y, -YR, YR);
+      } else {
+        p.x += (p.tx - p.x) * Math.min(1, dt*H.rx);
+        p.y += clamp((p.ty - p.y) * Math.min(1, dt*H.ry), -H.sink*dt, H.climb*dt); // heavy craft climb and dive more slowly
+      }
       p.vx += ((p.x - ox)/Math.max(dt,.001) - p.vx) * Math.min(1, dt*8); p.vy += ((p.y - oy)/Math.max(dt,.001) - p.vy) * Math.min(1, dt*8); p.wob = Math.max(0, p.wob - dt*2);
     }
     shake = Math.max(0, shake - dt*3);
@@ -558,7 +565,11 @@ function tvMain(){
   const sky3 = new Sky(); sky3.scale.setScalar(10000); scene.add(sky3);
   const su = sky3.material.uniforms; su.turbidity.value = 6; su.rayleigh.value = 1.6; su.mieCoefficient.value = .006; su.mieDirectionalG.value = .86;
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(82), THREE.MathUtils.degToRad(200)); su.sunPosition.value.copy(sunDir);
-  scene.fog = new THREE.FogExp2(0xc9a88a, 0.00028);
+  scene.fog = new THREE.FogExp2(0xc8c2b9, 0.00028);
+  // Blender-rendered sky panorama (assets/world/sky.jpg, blender/build_scenery.py). The sun sits at the middle of the
+  // picture, so the panorama is turned to put it at the game's sun direction. The shader sky above shows until it loads.
+  new THREE.TextureLoader().load('assets/world/sky.jpg', tx => { tx.mapping = THREE.EquirectangularReflectionMapping; tx.colorSpace = THREE.SRGBColorSpace;
+    scene.background = tx; scene.backgroundRotation.set(0, Math.atan2(-sunDir.z, sunDir.x), 0); scene.backgroundIntensity = 1.25; sky3.visible = false; });
   scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x5a6a42, 1.3));
   const sunL = new THREE.DirectionalLight(0xffd2a1, 3.2); sunL.castShadow = true; sunL.shadow.mapSize.set(2048, 2048);
   Object.assign(sunL.shadow.camera, { left:-150, right:150, top:150, bottom:-150, near:10, far:1400 }); sunL.shadow.bias = -0.0004; scene.add(sunL, sunL.target);
@@ -595,7 +606,10 @@ function tvMain(){
   for (let i = 0; i < 26; i++) { const x = 60 + Math.random()*136, y = 90 + Math.random()*70, r = 30 + Math.random()*50, gr = g2.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0,'rgba(255,255,255,.55)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g2.fillStyle = gr; g2.fillRect(0, 0, 256, 256); }
   const cloudTex = new THREE.CanvasTexture(ccv); cloudTex.colorSpace = THREE.SRGBColorSpace;
   const skyClouds = [];
-  for (let i = 0; i < 60; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, color: 0xfff1e6, transparent: true, depthWrite: false, opacity: .7, fog: false })); const s = 220 + Math.random()*300; sp.scale.set(s*1.8, s, 1); sp.position.set((Math.random() - .5)*4000, 560 + Math.random()*350, -Math.random()*7000); scene.add(sp); skyClouds.push(sp); }
+  // volumetric clouds rendered in Blender (assets/world/cloud1-3.png); the soft canvas cloud stands in until they load
+  const cloudMats = [1, 2, 3].map(n => { const m = new THREE.SpriteMaterial({ map: cloudTex, color: 0xfff1e6, transparent: true, depthWrite: false, opacity: .7, fog: false });
+    new THREE.TextureLoader().load('assets/world/cloud' + n + '.png', tx => { tx.colorSpace = THREE.SRGBColorSpace; m.map = tx; m.color.setRGB(1.35, 1.3, 1.25); m.opacity = .95; m.needsUpdate = true; }); return m; });
+  for (let i = 0; i < 60; i++) { const sp = new THREE.Sprite(cloudMats[i % 3]); const s = 220 + Math.random()*300; sp.scale.set(s*1.8, s, 1); sp.position.set((Math.random() - .5)*4000, 560 + Math.random()*350, -Math.random()*7000); scene.add(sp); skyClouds.push(sp); }
 
   // ---- reusable materials / geometries ----
   const M = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: .6, metalness: .1 }, o || {}));
@@ -651,11 +665,25 @@ function tvMain(){
     if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
     else if (o.k === 'storm') { for (const [x,y,z,r] of [[-.5,.1,0,.6],[0,-.1,.2,.75],[.55,.05,-.1,.55],[.1,.35,0,.5],[-.2,-.3,-.2,.45]]) { const s = new THREE.Mesh(sphG, stormM); s.position.set(x*o.r*XS*1.2, y*o.r*XS, z*o.r*XS); s.scale.setScalar(r*o.r*XS); g.add(s); }
       const bolt = new THREE.Group(); for (const [x,y,a] of [[0,-.6,.3],[-.1,-.95,-.3],[.05,-1.3,.3]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.08, .45, .08), boltM); b.position.set(x*o.r*XS, y*o.r*XS, 0); b.rotation.z = a; b.scale.setScalar(o.r*XS); bolt.add(b); } g.add(bolt); g.userData.bolt = bolt; }
+    else if (o.k === 'tree' && worldModel(g, 'tree')) {}
+    else if (o.k === 'tower' && worldModel(g, 'tower')) { g.userData.lt = g.getObjectByName('Light'); }
+    else if (o.k === 'hill' && worldModel(g, 'hill')) {}
+    else if (o.k === 'moss' && worldTpl.keevquatch) g.add(makeKeevanBlender(g));
     else if (o.k === 'tree') { const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.06, .09, .3, 7), M(0x5a3b26, { roughness: 1 })); trunk.position.y = .15; g.add(trunk); for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(.42 - i*.08, .4, 8), M([0x1d4a30,0x23573a,0x2b6642,0x33734a][i], { roughness: 1, flatShading: true })); c.position.y = .3 + i*.19 + .2; c.castShadow = true; g.add(c); } }
     else if (o.k === 'tower') { for (let i = 0; i < 7; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(.5 - (i + 1)*.06, .5 - i*.06, 1/7, 4, 1, true), M(i % 2 ? 0xf4f4f4 : 0xe0412f, { side: THREE.DoubleSide, wireframe: false })); s.position.y = (i + .5)/7; s.castShadow = true; g.add(s); } const lt = new THREE.Mesh(new THREE.SphereGeometry(.12, 10, 10), new THREE.MeshBasicMaterial({ color: 0xff2a20 })); lt.position.y = 1.03; g.add(lt); g.userData.lt = lt; }
     else if (o.k === 'hill') { const d = new THREE.Mesh(shaggy(1, 3, .18, 3), M(0x6b7a52, { roughness: 1, flatShading: true })); d.scale.set(1, 1, .8); d.position.y = 0; d.castShadow = true; d.receiveShadow = true; g.add(d); const cap = new THREE.Mesh(shaggy(.45, 2, .25, 9), M(0x8a8577, { roughness: 1, flatShading: true })); cap.position.y = .72; g.add(cap); }
     else if (o.k === 'moss') g.add(makeKeevan(g));
     scene.add(g); return g;
+  }
+  function makeKeevanBlender(root){
+    // KeevQuatch built in Blender: same rig and moves as below (node names match), plus cartoon foam at the mouth
+    const m = worldTpl.keevquatch.clone(true), k = m.getObjectByName('Keev'), ud = root.userData, by = n => m.getObjectByName(n);
+    for (const [sd, s] of [[-1, 'L'], [1, 'R']]) { ud['leg' + sd] = by('Leg' + s); ud['foot' + sd] = by('Foot' + s); }
+    const pupils = [[by('PupilL'), by('EyeL'), -1], [by('PupilR'), by('EyeR'), 1]];
+    const drips = [0, 1, 2].map(i => { const d = by('Drip' + i); d.userData.y0 = d.position.y; return d; });
+    const lab = labelSprite('KeevQuatch +50'); lab.position.y = 1.5; lab.scale.set(1.3, .16, 1); k.add(lab);
+    Object.assign(ud, { k, arms: [by('ArmL'), by('ArmR')], head: by('Head'), pupils, tongue: by('Tongue'), prop: by('Prop'), lab, foam: by('Foam'), drips, pz: .035 });
+    return m;
   }
   function makeKeevan(root){
     // KeevQuatch in 3D: original dancing giant, unit height 1 (scaled to size), feet at y = 0
@@ -682,6 +710,15 @@ function tvMain(){
     Object.assign(ud, { k, arms, head, pupils, tongue, prop, lab });
     return k;
   }
+  // Blender-built scenery (assets/world/*.glb from blender/build_scenery.py). Until each loads, the simple shapes above stand in.
+  const worldTpl = {};
+  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
+    gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = n !== 'tree-lo'; o.receiveShadow = true; } });
+    worldTpl[n] = gl.scene;
+    if (n === 'tree-lo') { let geo = null; gl.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); for (const ch of chunks) { ch.trees.geometry = geo; ch.trees.material = mat; } }
+  }, undefined, e => console.warn('scenery model failed to load', n, e));
+  function worldModel(g, n){ const T = worldTpl[n]; if (!T) return null; const m = T.clone(true); g.add(m); return m; }
   const meshes = new Map(), planes3 = new Map();
   let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
   const proj = (x, y, z) => { vtmp.copy(W3(x, y, rigZ - z*ZS)).project(camera); return { X: (vtmp.x + 1)/2*W, Y: (1 - vtmp.y)/2*H, s: 1, behind: vtmp.z > 1 }; };
@@ -725,8 +762,9 @@ function tvMain(){
           u.head.position.x = d.headX;
           for (const [sd, lift, slide] of [[-1, d.liftL, d.slideL], [1, d.liftR, d.slideR]]) { const leg = u['leg' + sd], foot = u['foot' + sd]; leg.position.y = .15 + lift*.1; leg.position.z = -lift*.08 + slide*.1; foot.position.y = .03 + lift*.13; foot.position.z = -.06 - lift*.08 + slide*.12; foot.rotation.y = sd < 0 ? d.twistL : d.twistR; }
           u.head.rotation.z = d.head; u.prop.rotation.y += dt*25; u.tongue.position.y = -.09 + Math.sin(t*8)*.01;
-          for (const [pu, ew, sd] of u.pupils) { const a = t*(sd < 0 ? 6 : -8), r = (sd < 0 ? .04 : .05)*.45; pu.position.set(ew.position.x + Math.cos(a)*r, ew.position.y + Math.sin(a)*r, ew.position.z - .03); }
+          for (const [pu, ew, sd] of u.pupils) { const a = t*(sd < 0 ? 6 : -8), r = (sd < 0 ? .04 : .05)*.45; pu.position.set(ew.position.x + Math.cos(a)*r, ew.position.y + Math.sin(a)*r, ew.position.z - (u.pz || .03)); }
           u.lab.visible = o.z > 0 && o.z < 70;
+          if (u.foam) { u.foam.scale.setScalar(1 + .12*Math.sin(t*9) + .06*Math.sin(t*23)); u.drips.forEach((d, i) => { const f = (t*.7 + i/3) % 1; d.position.y = d.userData.y0 - f*.14; d.scale.setScalar(1 - f*.6); }); }
         }
       }
     }
@@ -736,8 +774,8 @@ function tvMain(){
     const ax = ps.length ? ps.reduce((a, p) => a + p.x, 0)/ps.length : Math.sin(t*.4)*.5, ay = ps.length ? ps.reduce((a, p) => a + p.y, 0)/ps.length : 0;
     // chase camera: close behind so the planes look big, backing off only as far as needed to keep every pilot in view
     const tv = Math.tan(camera.fov*Math.PI/360);
-    const need = ps.length ? Math.max(...ps.map(p => Math.max((Math.abs(p.x - ax*.5)*XS + 7)/(tv*camera.aspect*.85), (Math.abs(p.y - ay*.5)*YS + 4)/(tv*.85)))) : 0;
-    camD += (clamp(need, 15, 34) - camD)*Math.min(1, dt*1.5);
+    const need = ps.length ? Math.max(...ps.map(p => Math.max((Math.abs(p.x - ax*.5)*XS + planeOf(p.plane).span*.6)/(tv*camera.aspect*.85), (Math.abs(p.y - ay*.5)*YS + planeOf(p.plane).span*.35)/(tv*.85)))) : 0;
+    camD += (clamp(need, 15, 42) - camD)*Math.min(1, dt*1.5);
     const want = W3(ax*.5, ay*.5 + .3*camD/15, rigZ + camD);
     if (!camPos) camPos = want.clone(); camPos.x += (want.x - camPos.x)*Math.min(1, dt*3); camPos.y += (want.y - camPos.y)*Math.min(1, dt*3); camPos.z = want.z;
     camera.position.copy(camPos); if (shake) camera.position.add(vtmp.set((Math.random() - .5)*shake*1.5, (Math.random() - .5)*shake*1.5, 0));
@@ -757,7 +795,7 @@ function tvMain(){
   }
 
   renderLobby(); startPeer(); requestAnimationFrame(frame);
-  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs };
+  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, three: { scene, renderer, sunDir, THREE } };
 }
 
 /* ================= PHONE CONTROLLER ================= */

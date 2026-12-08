@@ -1,0 +1,361 @@
+"""
+Updraft Rally - scenery built in Blender (original designs).
+
+Builds the Sim Look world pieces from code and saves them in assets/world/:
+  tree.glb        - pine tree obstacle (detailed)      unit size: 1.25 tall, foliage radius .42, base at 0
+  tree-lo.glb     - light pine for the forests         unit size: 18 tall, radius 5 (thousands are drawn)
+  tower.glb       - steel lattice radio tower          unit size: 1.04 tall to the light, base 1 wide
+  hill.glb        - grassy hill with a rock outcrop    unit size: radius 1, top 1.1
+  keevquatch.glb  - KeevQuatch, the dancing forest giant (1 tall, faces -Z in the game), with cartoon mouth foam
+  sky.jpg         - 360 degree sky panorama (Blender's physical sky, golden-hour sun)
+  cloud1-3.png    - fluffy volumetric clouds rendered with Cycles, used as sky sprites
+
+Colours are painted into vertex colours and multiplied by ambient occlusion baked with Cycles,
+so every model uses one plain material and looks shaded and solid in the game.
+
+Run on Windows (PowerShell 7), from the repo folder:
+  & "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe" -b -P blender\\build_scenery.py
+Or with the bpy Python module:  python blender/build_scenery.py   (add  -- tree keev  to build only some)
+Axis rules as in build_planes.py: Blender +Z up, the game's forward (-Z) is Blender +Y.
+"""
+import bpy, bmesh, math, os, sys, random
+from mathutils import Vector, Matrix, noise
+
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+import build_planes as bp
+from build_planes import Builder, const, srgb
+OUT = os.path.join(HERE, '..', 'assets', 'world')
+V = Vector
+def T(x, y, z): return V((x, -z, y))          # game (three.js) coords -> Blender coords
+
+# ---------------------------------------------------------------- colour helpers
+PAL = {}
+def col(name, hexc, jitter=.12, freq=3.0, rough=1.0):
+    PAL[name] = (srgb(hexc), jitter, freq)
+    bp.mat(name, srgb(hexc), 0, rough)
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bp.MATS.clear(); PAL.clear()
+    base = bpy.data.materials.new('Scenery'); base.use_nodes = True
+    n = base.node_tree.nodes['Principled BSDF']; n.inputs['Base Color'].default_value = (1, 1, 1, 1); n.inputs['Roughness'].default_value = .95
+    bp.MATS['Scenery'] = base
+
+def paint(ob, seed=0):
+    """Material colours -> vertex colours, with soft noise so big surfaces aren't flat."""
+    me = ob.data; ca = me.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
+    mw = ob.matrix_world
+    for poly in me.polygons:
+        name = me.materials[poly.material_index].name
+        c, jit, fr = PAL.get(name, ((1, 1, 1), 0, 1))
+        for li in poly.loop_indices:
+            p = mw @ me.vertices[me.loops[li].vertex_index].co
+            k = 1 + jit * noise.noise(p * fr + V((seed, seed * 2, 0)))
+            ca.data[li].color = (c[0] * k, c[1] * k, c[2] * k, 1)
+
+def bake(obs, dist=.25, floor=.3, samples=48):
+    """Bake ambient occlusion with Cycles and multiply it into the vertex colours; then use one plain material."""
+    sc = bpy.context.scene
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = samples
+    w = bpy.data.worlds.new('AOWorld'); sc.world = w; w.light_settings.distance = dist
+    for o in obs:
+        ao = o.data.color_attributes.new('AO', 'FLOAT_COLOR', 'CORNER'); o.data.color_attributes.active_color = ao
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs: o.select_set(True)
+    bpy.context.view_layer.objects.active = obs[0]
+    bpy.ops.object.bake(type='AO', target='VERTEX_COLORS')
+    for o in obs:
+        me = o.data; cA, cC = me.color_attributes['AO'], me.color_attributes['Col']
+        for a, c in zip(cA.data, cC.data):
+            k = floor + (1 - floor) * a.color[0]
+            c.color = (c.color[0] * k, c.color[1] * k, c.color[2] * k, 1)
+        me.color_attributes.remove(cA)
+        me.color_attributes.active_color = me.color_attributes['Col']; me.color_attributes.render_color_index = me.color_attributes.active_color_index
+        keep = [m for m in me.materials if m.name.startswith('Glow')]
+        if not keep:
+            me.materials.clear(); me.materials.append(bp.MATS['Scenery'])
+
+def export(fname, obs):
+    os.makedirs(OUT, exist_ok=True); path = os.path.join(OUT, fname)
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_apply=True, export_texcoords=False,
+                              export_normals=True, export_animations=False, export_vertex_color='ACTIVE', export_all_vertex_colors=False,
+                              export_materials='EXPORT', export_extras=False, use_selection=False)
+    tris = sum(len(o.data.polygons) for o in obs if o.type == 'MESH')
+    print(f'{fname}: {os.path.getsize(path)/1024:.0f} KB, {tris} faces')
+
+def displace(ob, amt, freq, seed=0, up_only=False):
+    for v in ob.data.vertices:
+        n = noise.noise(v.co * freq + V((seed, 0, seed))) + .5 * noise.noise(v.co * freq * 2.3 + V((0, seed, 3)))
+        d = v.normal * (amt * n)
+        if up_only and d.z < 0: d.z *= .3
+        v.co += d
+
+# ---------------------------------------------------------------- trees
+def pine(B, h, r, tiers, seg, trunk_r, droop=.35, jag=.28, rng=None, foliage=('Needle', 'Needle2')):
+    rng = rng or random.Random(1)
+    B.lathe([(trunk_r, 0), (trunk_r * .8, h * .3), (trunk_r * .35, h * .9)], V((0, 0, -.02 * h)), V((0, 0, 1)), const('Bark'), seg=max(5, seg // 2))
+    for i in range(tiers):
+        t = i / tiers
+        y0 = h * (.2 + .7 * t); R = r * (1 - .82 * t) * (1 + rng.uniform(-.06, .06)); top = y0 + h * (.24 - .06 * t)
+        ring_o, ring_m = [], []
+        for k in range(seg):
+            a = 2 * math.pi * (k + rng.uniform(-.2, .2)) / seg + i * .7
+            rr = R * (1 - jag * (k % 2)) * (1 + rng.uniform(-.1, .1))
+            ring_o.append(V((rr * math.cos(a), rr * math.sin(a), y0 - droop * R * .4 * (1 - (k % 2) * .5))))
+            ring_m.append(V((rr * .55 * math.cos(a), rr * .55 * math.sin(a), y0 + (top - y0) * .35)))
+        tip = V((0, 0, top)); m = foliage[i % 2]
+        under = V((0, 0, y0 + h * .02))
+        vo = [B.bm.verts.new(p) for p in ring_o]; vm = [B.bm.verts.new(p) for p in ring_m]; vt = B.bm.verts.new(tip); vu = B.bm.verts.new(under)
+        for k in range(seg):
+            a, b = vo[k], vo[(k + 1) % seg]; c, d = vm[(k + 1) % seg], vm[k]
+            B.face([a, b, c, d], m); B.face([d, c, vt], m); B.face([b, a, vu], 'NeedleDark')
+
+def build_tree():
+    reset()
+    col('Bark', 0x5a3b26, .2, 8); col('Needle', 0x24573a, .18, 6); col('Needle2', 0x2e6a45, .18, 6); col('NeedleDark', 0x173a26, .1, 4)
+    B = Builder(); pine(B, 1.25, .44, 6, 14, .07, rng=random.Random(4))
+    # a few cones and a branch stub for detail
+    ob = B.to_object('Tree', sharp=.9); displace(ob, .012, 9, 2)
+    paint(ob, 1); bake([ob], dist=.25, floor=.35); export('tree.glb', [ob])
+
+def build_tree_lo():
+    reset()
+    col('Bark', 0x5a3b26, .2, .5); col('Needle', 0x2d5d32, .15, .3); col('Needle2', 0x386b3a, .15, .3); col('NeedleDark', 0x1d3d24, .1, .3)
+    B = Builder(); pine(B, 18, 5.2, 3, 7, .6, droop=.3, jag=.22, rng=random.Random(9))
+    ob = B.to_object('TreeLo', sharp=.9)
+    paint(ob, 2); bake([ob], dist=4, floor=.45, samples=32); export('tree-lo.glb', [ob])
+
+# ---------------------------------------------------------------- radio tower
+def build_tower():
+    reset()
+    col('Red', 0xd23a2a, .06, 2); col('White', 0xeeeeea, .04, 2); col('Steel', 0x8d939a, .05, 2); col('Dish', 0xd9dcdf, .03, 2)
+    bp.mat('GlowRed', srgb(0xff2a20), 0, .4, emit=srgb(0xff2a20))
+    B = Builder()
+    H, N = .98, 7
+    hw = lambda y: .5 - (.5 - .07) * (y / H)
+    band = lambda y: 'Red' if int(y / H * N) % 2 == 0 else 'White'
+    corners = [(1, 1), (-1, 1), (-1, -1), (1, -1)]
+    for i in range(N):
+        y0, y1 = H * i / N, H * (i + 1) / N; m = band((y0 + y1) / 2)
+        for cx, cy in corners:   # legs
+            bp.strut(B, V((cx * hw(y0), cy * hw(y0), y0)), V((cx * hw(y1), cy * hw(y1), y1)), .022, m, seg=6)
+        for k in range(4):      # ring and X braces on each face
+            ax, ay = corners[k]; bx, by = corners[(k + 1) % 4]
+            bp.strut(B, V((ax * hw(y1), ay * hw(y1), y1)), V((bx * hw(y1), by * hw(y1), y1)), .012, m, seg=5)
+            bp.strut(B, V((ax * hw(y0), ay * hw(y0), y0)), V((bx * hw(y1), by * hw(y1), y1)), .008, m, seg=4)
+            bp.strut(B, V((bx * hw(y0), by * hw(y0), y0)), V((ax * hw(y1), ay * hw(y1), y1)), .008, m, seg=4)
+    bp.strut(B, V((0, 0, H * .85)), V((0, 0, 1.02)), .012, 'White', seg=6)      # top mast
+    for y, a in ((.62, 0), (.75, 2.1)):                                        # microwave dishes
+        d = V((math.cos(a), math.sin(a), 0)); c = V((0, 0, y)) + d * (hw(y) + .04)
+        B.lathe([(.001, -.04), (.06, -.025), (.09, .0), (.095, .01)], c, d, const('Dish'), seg=16)
+    for cx, cy in corners:  # concrete footings
+        B.box(V((cx * .5, cy * .5, .01)), (.1, .1, .04), 'Steel')
+    ob = B.to_object('Tower', sharp=1.0)
+    L = Builder(); L.lathe([(.001, -.035), (.035, -.02), (.04, 0), (.035, .02), (.001, .035)], V((0, 0, 1.035)), V((0, 0, 1)), const('GlowRed'), seg=12)
+    lt = L.to_object('Light', origin=V((0, 0, 1.035)))
+    paint(ob, 3); bake([ob], dist=.08, floor=.5, samples=32); export('tower.glb', [ob, lt])
+
+# ---------------------------------------------------------------- hill
+def build_hill():
+    reset()
+    col('Grass', 0x6b7f45, .2, 2.5); col('Rock', 0x8a8478, .18, 6); col('Dirt', 0x6d5a40, .15, 4)
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=5, radius=1.0)
+    me = bpy.data.meshes.new('Hill'); bm.to_mesh(me); bm.free()
+    for m in ('Grass', 'Rock', 'Dirt'): me.materials.append(bp.MATS[m])
+    ob = bpy.data.objects.new('Hill', me); bpy.context.collection.objects.link(ob)
+    for v in me.vertices:   # mound shape: broad shoulders, knobbly rocky crown
+        p = v.co; h = max(0, p.z)
+        n = noise.noise(p * 2.2 + V((3, 1, 0))) * .14 + noise.noise(p * 6 + V((0, 4, 1))) * .05
+        crown = max(0, h - .55) ** 1.5 * (.55 + 1.6 * max(0, noise.noise(p * 3.5 + V((7, 0, 0)))))
+        s = 1 + n
+        v.co = V((p.x * s * (1 - .1 * h), p.y * s * .85 * (1 - .1 * h), p.z * s * .78 + crown * .45))
+    me.update()
+    for poly in me.polygons:
+        c = poly.center; steep = 1 - abs(poly.normal.z)
+        if c.z > .62 + .1 * noise.noise(c * 5) or steep > .72 and c.z > .1: poly.material_index = 1
+        elif steep > .55 and c.z > 0: poly.material_index = 2
+    for poly in me.polygons: poly.use_smooth = True
+    # a few boulders around the foot
+    B = Builder(); rng = random.Random(5)
+    for k in range(6):
+        a = rng.uniform(0, 2 * math.pi); r = rng.uniform(.75, .95); s = rng.uniform(.06, .13)
+        c = V((math.cos(a) * r, math.sin(a) * r * .85, .12 + rng.uniform(0, .15)))
+        B.lathe([(.001, -s), (s * .9, -s * .6), (s, 0), (s * .8, s * .6), (.001, s * .8)], c, V((rng.uniform(-.3, .3), rng.uniform(-.3, .3), 1)), const('Rock'), seg=7)
+    rocks = B.to_object('Boulders', sharp=.5); displace(rocks, .015, 12, 1)
+    paint(ob, 4); paint(rocks, 5); bake([ob, rocks], dist=.3, floor=.4)
+    export('hill.glb', [ob, rocks])
+
+# ---------------------------------------------------------------- KeevQuatch
+def furball(name, centre, radii, mat_name, spike=.18, detail=4, seed=0, origin=None):
+    """Shaggy fur blob: an ellipsoid with clumpy, spiky displacement (fur tufts)."""
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=detail, radius=1.0)
+    rng = random.Random(seed)
+    for v in bm.verts:
+        p = v.co.copy(); n = p.normalized()
+        clump = noise.noise(p * 5 + V((seed, 0, 0)))
+        tuft = (rng.random() ** 3) * spike                     # long hairs here and there
+        k = 1 + .12 * clump + tuft
+        v.co = V((p.x * radii[0], p.y * radii[1], p.z * radii[2])) * k + centre
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free(); me.materials.append(bp.MATS[mat_name])
+    for poly in me.polygons: poly.use_smooth = False
+    ob = bpy.data.objects.new(name, me); bpy.context.collection.objects.link(ob)
+    if origin is not None:
+        me.transform(Matrix.Translation(-origin)); ob.location = origin
+    return ob
+
+def blob(B, centre, radii, m, seg=16):
+    prof = [(math.sin(math.pi * k / 8) * 1.0, -math.cos(math.pi * k / 8)) for k in range(9)]
+    rings = []
+    for r, z in prof:
+        rings.append([centre + V((math.cos(2 * math.pi * j / seg) * max(r, 1e-3) * radii[0], math.sin(2 * math.pi * j / seg) * max(r, 1e-3) * radii[1], z * radii[2])) for j in range(seg)])
+    B.loft(rings, const(m), cap0=True, cap1=True)
+
+def part(B, name, origin, parent=None, sharp=.6):
+    ob = B.to_object(name, origin=origin, sharp=sharp)
+    if parent is not None: setp(ob, parent)
+    return ob
+
+def setp(ob, parent):
+    bpy.context.view_layer.update()
+    w = ob.matrix_world.copy(); ob.parent = parent; ob.matrix_parent_inverse = parent.matrix_world.inverted(); ob.matrix_world = w
+
+def build_keevquatch():
+    reset()
+    col('Fur', 0x7a5236, .25, 14); col('FurDark', 0x4d3220, .2, 14); col('Belly', 0xa77b55, .15, 10); col('Skin', 0xd2aa82, .08, 8)
+    col('Moss', 0x6a9b3c, .3, 12); col('EyeWhite', 0xfbfbf6, .01, 1); col('Pupil', 0x111111, 0, 1); col('Mouth', 0x3a1a10, .05, 1)
+    col('Tongue', 0xff6f8e, .05, 4); col('Teal', 0x2ec4b6, .05, 6); col('Gold', 0xffd23f, .05, 4); col('PropRed', 0xff5a4e, .03, 2)
+    col('Foam', 0xffffff, .03, 20); col('FoamShade', 0xe7f3ff, .05, 20); col('Nail', 0xe8dcc0, .05, 6)
+    root = bpy.data.objects.new('Keev', None); bpy.context.collection.objects.link(root)
+    obs = []
+    # legs and big feet with toes (positions match the game's dance rig)
+    for sd, tag in ((-1, 'L'), (1, 'R')):
+        leg = furball('Leg' + tag, T(sd * .12, .15, 0), (.085, .085, .17), 'FurDark', spike=.12, detail=3, seed=10 + sd, origin=T(sd * .12, .15, 0)); setp(leg, root); obs.append(leg)
+        B = Builder(); fc = T(sd * .13, .03, -.06)
+        blob(B, fc, (.12, .18, .05), 'FurDark')
+        for k in range(4):   # giant toes
+            blob(B, fc + V((sd * (-.06 + k * .04), .16, -.005)), (.025, .03, .025), 'Skin', seg=10)
+            blob(B, fc + V((sd * (-.06 + k * .04), .185, .005)), (.014, .01, .008), 'Nail', seg=8)
+        f = part(B, 'Foot' + tag, fc, root); obs.append(f)
+    # body: shaggy torso, belly patch, moss on the shoulders
+    body = furball('Body', T(0, .52, 0), (.27, .22, .3), 'Fur', spike=.2, detail=4, seed=1); setp(body, root); obs.append(body)
+    B = Builder(); blob(B, T(0, .5, -.215), (.15, .05, .19), 'Belly', seg=20)
+    for sd in (-1, 1):
+        blob(B, T(sd * .18, .75, 0), (.1, .1, .05), 'Moss', seg=12)
+    extra = part(B, 'BodyPatch', None, root); obs.append(extra)
+    # arms: pivot at the shoulder, arm runs up the pivot's +Y (game) like the original rig
+    for sd, tag in ((-1, 'L'), (1, 'R')):
+        piv = T(sd * .24, .7, 0)
+        arm = furball('Arm' + tag, piv + T(0, .17, 0), (.06, .06, .2), 'Fur', spike=.15, detail=3, seed=20 + sd, origin=piv); setp(arm, root); obs.append(arm)
+        B = Builder(); blob(B, piv + T(0, .36, 0), (.07, .07, .07), 'FurDark', seg=12)
+        for k in range(3): blob(B, piv + T(sd * (-.03 + k * .03), .42, -.02), (.018, .018, .03), 'Skin', seg=8)
+        hand = part(B, 'Hand' + tag, piv, arm); obs.append(hand)
+    # head (origin at neck height .92): shaggy skull, face, ears, brows, nose, googly eyes, mouth, tongue
+    hp = T(0, .92, 0)
+    head = bpy.data.objects.new('Head', None); head.location = hp; bpy.context.collection.objects.link(head); setp(head, root)
+    skull = furball('Skull', hp, (.15, .15, .15), 'Fur', spike=.25, detail=4, seed=4); setp(skull, head); obs.append(skull)
+    B = Builder()
+    blob(B, hp + T(0, -.02, -.12), (.1, .05, .09), 'Skin', seg=20)                  # face
+    blob(B, hp + T(0, -.025, -.17), (.03, .025, .022), 'FurDark', seg=12)           # nose
+    for sd in (-1, 1):
+        blob(B, hp + T(sd * .155, .0, -.02), (.025, .04, .045), 'Skin', seg=10)    # ears
+        blob(B, hp + T(sd * .055, .075, -.15), (.04, .012, .012), 'FurDark', seg=8) # brows
+    blob(B, hp + T(0, -.065, -.158), (.055, .02, .026), 'Mouth', seg=16)            # open mouth
+    for sd in (-1, 1): blob(B, hp + T(sd * .025, -.045, -.172), (.012, .006, .01), 'EyeWhite', seg=8)  # two buck teeth
+    # beanie with a gold band
+    B.lathe([(.135, .0), (.138, .03), (.12, .08), (.08, .12), (.001, .135)], hp + T(0, .07, 0), V((0, 0, 1)), const('Teal'), seg=24, cap0=False)
+    B.lathe([(.137, -.012), (.142, 0), (.137, .012)], hp + T(0, .07, 0), V((0, 0, 1)), const('Gold'), seg=24)
+    bp.strut(B, hp + T(0, .195, 0), hp + T(0, .225, 0), .006, 'PropRed', seg=6)
+    face = part(B, 'Face', None, head); obs.append(face)
+    for sd, tag, r in ((-1, 'L', .04), (1, 'R', .05)):
+        B = Builder(); blob(B, hp + T(sd * .05, .02, -.155), (r, r * .8, r), 'EyeWhite', seg=16)
+        e = part(B, 'Eye' + tag, hp + T(sd * .05, .02, -.155), head); obs.append(e)
+        B = Builder(); blob(B, hp + T(sd * .05, .02, -.2), (.02, .012, .02), 'Pupil', seg=10)
+        pu = part(B, 'Pupil' + tag, hp + T(sd * .05, .02, -.2), head); obs.append(pu)
+    B = Builder(); blob(B, hp + T(.01, -.09, -.17), (.025, .015, .04), 'Tongue', seg=12)
+    tg = part(B, 'Tongue', hp + T(.01, -.09, -.17), head); obs.append(tg)
+    # cartoon foam: a frothy ring of bubbles round the mouth, plus drips that the game bobs and drops
+    B = Builder(); rng = random.Random(7); fc = hp + T(0, -.065, -.165)
+    for k in range(26):
+        a = 2 * math.pi * k / 26 + rng.uniform(-.1, .1)
+        p = fc + V((math.cos(a) * .062, rng.uniform(-.012, .012), math.sin(a) * .03)) + V((0, 0, -.012 if math.sin(a) < 0 else 0))
+        s = rng.uniform(.013, .025); blob(B, p, (s, s, s), 'Foam' if rng.random() < .7 else 'FoamShade', seg=8)
+    for sd in (-1, 1):   # puffy corners
+        for k in range(4):
+            s = rng.uniform(.015, .024); blob(B, fc + V((sd * (.065 + rng.uniform(0, .02)), rng.uniform(-.01, .01), rng.uniform(-.03, .0))), (s, s, s), 'Foam', seg=8)
+    foam = part(B, 'Foam', fc, head); obs.append(foam)
+    for k, (dx, dz) in enumerate(((-.04, -.05), (.02, -.055), (.055, -.045))):
+        B = Builder(); p = fc + V((dx, -.005, dz)); s = .014 - k * .002
+        blob(B, p, (s, s, s * 1.3), 'Foam', seg=8); blob(B, p + V((0, 0, -s * 1.4)), (s * .6, s * .6, s * .8), 'Foam', seg=8)
+        d = part(B, f'Drip{k}', p, head); obs.append(d)
+    B = Builder()
+    for i in range(2):
+        a = i * math.pi / 2; d = V((math.cos(a), math.sin(a), 0))
+        B.box(hp + T(0, .22, 0), (.18 * abs(d.x) + .03 * abs(d.y), .18 * abs(d.y) + .03 * abs(d.x), .006), 'PropRed')
+    pr = part(B, 'Prop', hp + T(0, .22, 0), head); obs.append(pr)
+    for o in obs: paint(o, hash(o.name) % 17)
+    bake([o for o in obs if o.name not in ('PupilL', 'PupilR')], dist=.05, floor=.45, samples=48)
+    for o in ('PupilL', 'PupilR'):
+        ob = bpy.data.objects[o]; me = ob.data
+        me.materials.clear(); me.materials.append(bp.MATS['Scenery'])
+    export('keevquatch.glb', obs)
+
+# ---------------------------------------------------------------- sky and clouds
+SUN_EL, SUN_AZ = 8.0, 200.0   # matches the game: 8 degrees above the horizon, azimuth 200 (ahead and to the left)
+
+def build_sky():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 8
+    w = bpy.data.worlds.new('Sky'); sc.world = w; w.use_nodes = True; nt = w.node_tree
+    sky = nt.nodes.new('ShaderNodeTexSky'); sky.sky_type = 'MULTIPLE_SCATTERING'
+    sky.sun_elevation = math.radians(SUN_EL); sky.sun_rotation = math.radians(0); sky.altitude = 600; sky.air_density = 1.2; sky.aerosol_density = 2.2
+    sky.sun_disc = True; sky.sun_size = math.radians(2.0); sky.sun_intensity = .35
+    nt.links.new(sky.outputs[0], nt.nodes['Background'].inputs[0]); nt.nodes['Background'].inputs[1].default_value = .22
+    cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam')); sc.collection.objects.link(cam); sc.camera = cam
+    cam.data.type = 'PANO'; cam.data.panorama_type = 'EQUIRECTANGULAR'; cam.rotation_euler = (math.radians(90), 0, 0)
+    sc.render.resolution_x, sc.render.resolution_y = 2048, 1024
+    sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast' if 'AgX - Medium High Contrast' in [i.identifier for i in sc.view_settings.bl_rna.properties['look'].enum_items] else 'None'
+    sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 90
+    os.makedirs(OUT, exist_ok=True); sc.render.filepath = os.path.join(OUT, 'sky.jpg')
+    bpy.ops.render.render(write_still=True)
+    print('sky.jpg done')
+
+def build_clouds(n=3):
+    for k in range(1, n + 1):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 48
+        sc.cycles.volume_bounces = 2; sc.render.film_transparent = True
+        sc.render.resolution_x, sc.render.resolution_y = 512, 288
+        w = bpy.data.worlds.new('W'); sc.world = w; w.use_nodes = True
+        w.node_tree.nodes['Background'].inputs[0].default_value = (.55, .68, .95, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.3
+        rng = random.Random(k * 11)
+        mt = bpy.data.materials.new('Cloud'); mt.use_nodes = True; nt = mt.node_tree
+        nt.nodes.remove(nt.nodes['Principled BSDF'])
+        vol = nt.nodes.new('ShaderNodeVolumePrincipled'); vol.inputs['Color'].default_value = (1, .97, .94, 1); vol.inputs['Anisotropy'].default_value = .3
+        tex = nt.nodes.new('ShaderNodeTexNoise'); tex.inputs['Scale'].default_value = 1.6; tex.inputs['Detail'].default_value = 8; tex.inputs['Roughness'].default_value = .62
+        ramp = nt.nodes.new('ShaderNodeValToRGB'); ramp.color_ramp.elements[0].position = .32; ramp.color_ramp.elements[1].position = .72
+        tc = nt.nodes.new('ShaderNodeTexCoord'); grad = nt.nodes.new('ShaderNodeTexGradient'); grad.gradient_type = 'SPHERICAL'
+        nt.links.new(tc.outputs['Object'], grad.inputs['Vector'])
+        soft = nt.nodes.new('ShaderNodeMath'); soft.operation = 'POWER'; soft.inputs[1].default_value = .6; nt.links.new(grad.outputs['Fac'], soft.inputs[0])
+        both = nt.nodes.new('ShaderNodeMath'); both.operation = 'MULTIPLY'; nt.links.new(ramp.outputs[0], both.inputs[0]); nt.links.new(soft.outputs[0], both.inputs[1])
+        mul = nt.nodes.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = 18
+        nt.links.new(tex.outputs['Fac'], ramp.inputs[0]); nt.links.new(both.outputs[0], mul.inputs[0]); nt.links.new(mul.outputs[0], vol.inputs['Density'])
+        nt.links.new(vol.outputs[0], nt.nodes['Material Output'].inputs['Volume'])
+        for i in range(12):   # cauliflower puffs (soft-edged), bigger in the middle, flatter at the base
+            x = rng.uniform(-1.7, 1.7); r = rng.uniform(.45, .95) * (1 - abs(x) * .28)
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=1, location=(x, rng.uniform(-.3, .3), r * .6 + rng.uniform(0, .3)))
+            o = bpy.context.object; o.scale = (r, r, r * .85); o.data.materials.append(mt)
+        sun = bpy.data.objects.new('Sun', bpy.data.lights.new('Sun', 'SUN')); sun.data.energy = 5; sun.data.color = (1, .9, .78)
+        sun.rotation_euler = (math.radians(55), 0, math.radians(200)); sc.collection.objects.link(sun)
+        cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam')); sc.collection.objects.link(cam); sc.camera = cam
+        cam.data.type = 'ORTHO'; cam.data.ortho_scale = 5.0; cam.location = (0, -10, .9); cam.rotation_euler = (math.radians(90), 0, 0)
+        sc.view_settings.view_transform = 'AgX'
+        sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'
+        sc.render.filepath = os.path.join(OUT, f'cloud{k}.png'); bpy.ops.render.render(write_still=True)
+        print(f'cloud{k}.png done')
+
+if __name__ == '__main__':
+    only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    for n, f in (('tree', build_tree), ('treelo', build_tree_lo), ('tower', build_tower), ('hill', build_hill),
+                 ('keev', build_keevquatch), ('sky', build_sky), ('clouds', build_clouds)):
+        if not only or n in only: f()
