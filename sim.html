@@ -173,7 +173,10 @@ const PLANES = [
   {id:'f117',       name:'F-117 stealth', note:'steady glider', span:10.2, rx:4.2, ry:4,  climb:4,   sink:5,   bank:.7,  roll:3.5, pitch:.1,  yaw:.05},
   {id:'v22',        name:'V-22 tiltrotor', note:'rotors tilt', span:14.5, rx:4,   ry:4.6, climb:2.6, sink:3,   bank:.45, roll:3,   pitch:.07, yaw:.04, tilt:true},
   {id:'b29',        name:'B-29 bomber',   note:'4 props, like Doc', span:19.5, rx:2.6, ry:2.4, climb:.85, sink:1.4, bank:.42, roll:1.1, pitch:.05, yaw:.04, heavy:true},
-  {id:'b2',         name:'B-2 stealth',   note:'flying wing', span:21, rx:2.8, ry:2.5, climb:1,   sink:1.6, bank:.38, roll:1.4, pitch:.04, yaw:0, heavy:true}];
+  {id:'b2',         name:'B-2 stealth',   note:'flying wing', span:21, rx:2.8, ry:2.5, climb:1,   sink:1.6, bank:.38, roll:1.4, pitch:.04, yaw:0, heavy:true},
+  // the Jade Sky Dragon, shrunk to craft size: wingspan 15 m, about 19 m nose to tail. Its body bends onto the path its head has flown,
+  // so the tail swings through every turn. dragon = no .glb in assets/planes (it reuses assets/world/dragon*.glb); cam = chase camera stays at least this far back so the tail fits
+  {id:'dragon',     name:'Jade dragon',   note:'flaps, tail follows', span:15, rx:4.4, ry:4.2, climb:3, sink:4, bank:.8, roll:3.2, pitch:.12, yaw:.08, dragon:true, cam:23}];
 const planeOf = id => PLANES.find(q => q.id === id) || PLANES[0];
 const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => planeOf(id).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
@@ -657,7 +660,7 @@ function tvMain(){
   for (const k of ['turbidity','rayleigh','mieCoefficient','mieDirectionalG']) envSky.material.uniforms[k].value = su[k].value; envSky.material.uniforms.sunPosition.value.copy(sunDir);
   const envMap = pmrem.fromScene(envScene, 0, .1, 1000).texture;
   const gltfLoader = new GLTFLoader();
-  for (const pl of PLANES) gltfLoader.load('assets/planes/' + pl.id + '.glb', gl => {
+  for (const pl of PLANES.filter(q => !q.dragon)) gltfLoader.load('assets/planes/' + pl.id + '.glb', gl => {
     const m = gl.scene, box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
     m.traverse(o => { if (!o.isMesh) return; o.castShadow = true; const mt = o.material; mt.envMap = envMap; mt.envMapIntensity = .9;
       if (mt.name === 'Glass') Object.assign(mt, { transparent: true, opacity: .6, depthWrite: false });
@@ -666,6 +669,7 @@ function tvMain(){
   }, undefined, e => console.warn('plane model failed to load', pl.id, e));
   function makePlane(color, id){
     const T = planeTpl[id]; if (!T) { const g = makeSimplePlane(color); g.userData.plane = 'simple'; return g; }
+    if (id === 'dragon') return makeDragonCraft(color);
     const g = new THREE.Group(), body = new THREE.Group(), m = T.m.clone(true), spins = []; g.add(body); body.add(m);
     m.scale.setScalar(T.s); m.position.copy(T.c).multiplyScalar(-T.s);
     let trim = null; const tilts = []; m.traverse(o => { if (o.name.startsWith('Tilt')) tilts.push(o); if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
@@ -787,6 +791,8 @@ function tvMain(){
      The model is straight in the file. Each frame every vertex is bent onto a spine that follows the path the head
      has flown (like a kite tail), plus a slow swimming wave down the body. */
   const DRAGON_L = 192, DRAGON_N = 97;   // tail tip (m behind the head) and spine samples
+  const pdTpl = { parts: [], wings: null }; // the pilot dragon's copy of the same model (see makeDragonCraft)
+  const pdReady = () => { if (pdTpl.parts.length && pdTpl.wings) planeTpl.dragon = pdTpl; };
   const dragon = { g: new THREE.Group(), parts: [], ready: false, on: false, tau: 0, next: 7, sd: 1, trail: [], roared: false,
     P: new Float32Array(DRAGON_N*3), S: new Float32Array(DRAGON_N*3), U: new Float32Array(DRAGON_N*3), F: new Float32Array(DRAGON_N*3), B: new Float32Array(DRAGON_N*3) };
   dragon.g.visible = false; scene.add(dragon.g);
@@ -801,8 +807,9 @@ function tvMain(){
       geo.attributes.position.setUsage(THREE.DynamicDrawUsage); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; dragon.g.add(m);
       dragon.parts.push({ geo, rest, restN, seg, fr, dz });
+      pdTpl.parts.push({ geo: o.geometry.clone().applyMatrix4(o.matrixWorld), mat, name: o.name });
     });
-    dragon.ready = true;
+    dragon.ready = true; pdReady();
   }, undefined, e => console.warn('dragon model failed to load', e));
   // big bat-style wings (assets/world/dragon-wings.glb): the inner wing hinges at the shoulder, the outer wing at the elbow,
   // so each beat sweeps down and the wingtips follow a moment later. The shoulder rides on the bent spine WING_S m behind the head.
@@ -810,6 +817,7 @@ function tvMain(){
   gltfLoader.load('assets/world/dragon-wings.glb', gl => {
     gl.scene.traverse(o => { if (o.isMesh) { Object.assign(o, { castShadow: true, receiveShadow: true, frustumCulled: false }); Object.assign(o.material, { side: THREE.DoubleSide, envMap, envMapIntensity: .5 }); }
       if (/^Wing(In|Out)[LR]$/.test(o.name)) wings.parts[o.name] = o; });
+    pdTpl.wings = gl.scene.clone(true); pdReady();
     wings.root.add(gl.scene);
   }, undefined, e => console.warn('dragon wings failed to load', e));
   // the glowing pearl it chases (a folk-tale touch), with a soft halo
@@ -893,6 +901,66 @@ function tvMain(){
     pearl.position.set(P[0] + F[0]*34 + U[0]*(3 + Math.sin(t*2)*2), P[1] + F[1]*34 + U[1]*(3 + Math.sin(t*2)*2), P[2] + F[2]*34 + U[2]*(3 + Math.sin(t*2)*2));
     pearl.position.addScaledVector(new THREE.Vector3(S[0], S[1], S[2]), Math.sin(t*1.3)*4);
   }
+  /* ---- Pilot dragon: a pilot can fly the Jade Sky Dragon (pick "Jade dragon" on the phone). Same model, shrunk to craft size.
+     Like the big one, its straight model is bent onto a spine that follows the path this pilot's head has flown, so the tail
+     swings out through the turns and the body ripples. Here the bending runs on the graphics card (vertex shader), so six
+     dragons cost almost nothing. Scoring and hitbox are the same as every craft: one small point, at the shoulders. */
+  const PD_N = 33, PD_SC = 15/102, PD_SL = .1;   // spine samples; size across (wingspan 102 m -> 15 m); size along (192 m -> 19 m)
+  const PD_GLSL = `uniform vec3 pdP[${PD_N}]; uniform vec3 pdS[${PD_N}]; uniform vec3 pdU[${PD_N}]; uniform vec3 pdF[${PD_N}];
+void pdFrame(float z, out vec3 P, out vec3 S, out vec3 U, out vec3 F, out float d){
+  float s = clamp(z, 0.0, ${DRAGON_L.toFixed(1)}), f = s/${DRAGON_L.toFixed(1)}*${(PD_N - 1).toFixed(1)}; int i = min(${PD_N - 2}, int(floor(f))); float w = f - float(i);
+  P = mix(pdP[i], pdP[i + 1], w); S = mix(pdS[i], pdS[i + 1], w); U = mix(pdU[i], pdU[i + 1], w); F = mix(pdF[i], pdF[i + 1], w); d = s - z; }
+`;
+  function pdPatch(mat, U){ // swap three.js's "use the vertex as is" lines for "lay the vertex onto the spine"
+    mat.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PD_GLSL)
+        .replace('#include <beginnormal_vertex>', 'vec3 nP, nS, nU, nF; float nD; pdFrame(position.z, nP, nS, nU, nF, nD);\nvec3 objectNormal = normalize(nS*normal.x + nU*normal.y - nF*normal.z);\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif')
+        .replace('#include <begin_vertex>', `vec3 qP, qS, qU, qF; float qD; pdFrame(position.z, qP, qS, qU, qF, qD);\nvec3 transformed = qP + qS*(position.x*${PD_SC}) + qU*(position.y*${PD_SC}) + qF*(qD*${PD_SL});\n#ifdef USE_ALPHAHASH\nvPosition = vec3(position);\n#endif`); };
+    mat.customProgramCacheKey = () => 'pilotDragon';
+  }
+  function makeDragonCraft(color){
+    const g = new THREE.Group(), U = {}; for (const k of ['pdP', 'pdS', 'pdU', 'pdF']) U[k] = { value: Array.from({ length: PD_N }, () => new THREE.Vector3()) };
+    const trim = new THREE.MeshStandardMaterial({ color, roughness: .45, envMap, envMapIntensity: .6 }); pdPatch(trim, U); // back fins and tail tuft in the pilot's colour
+    for (const pt of pdTpl.parts) {
+      const mat = pt.name === 'Fins' || pt.name === 'TailTuft' ? trim : pt.mat.clone(); if (mat !== trim) pdPatch(mat, U);
+      const m = new THREE.Mesh(pt.geo, mat); m.frustumCulled = false; m.castShadow = true;
+      m.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); pdPatch(m.customDepthMaterial, U); // so its shadow bends too
+      g.add(m);
+    }
+    const wr = new THREE.Group(), wm = pdTpl.wings.clone(true), W = {}; wr.matrixAutoUpdate = false; wr.add(wm); g.add(wr);
+    wm.traverse(o => { if (o.isMesh) o.frustumCulled = false; if (/^Wing(In|Out)[LR]$/.test(o.name)) W[o.name] = o; });
+    g.userData = { dragon: true, plane: 'dragon', U, wr, W, trail: null, ph: Math.random()*6, roll: 0 }; scene.add(g); return g;
+  }
+  const pdB = Array.from({ length: PD_N }, () => new THREE.Vector3()), pdV = new THREE.Vector3(), pdA = new THREE.Vector3(), pdC = new THREE.Vector3(), pdE = new THREE.Vector3();
+  function pdTrailAt(tr, D, out){ let lo = 0, hi = tr.length - 1; if (D <= tr[0].d) return out.set(tr[0].x, tr[0].y, tr[0].z);
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].d < D) lo = m; else hi = m; }
+    const a = tr[lo], b = tr[hi], f = (D - a.d)/Math.max(1e-6, b.d - a.d); return out.set(a.x + (b.x - a.x)*f, a.y + (b.y - a.y)*f, a.z + (b.z - a.z)*f); }
+  function pilotDragonTick(g, p, t, dt){
+    const u = g.userData, { pdP, pdS, pdU, pdF } = u.U, Lw = DRAGON_L*PD_SL, lead = WING_S*PD_SL;
+    // the hitbox point sits at the shoulders; the head leads it by a few metres in the direction of flight
+    const yaw = yawAt(rigZ) - p.vx*.08, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const head = W3(p.x, p.y, rigZ); head.x += fx*lead; head.z += fz*lead; head.y += Math.sin(t*2 + p.x)*.3 + clamp(p.vy*1.2, -1.5, 1.5);
+    let tr = u.trail; if (!tr) { tr = u.trail = []; for (let s = Lw + 8; s >= 0; s -= 1) tr.push({ x: head.x - fx*s, y: head.y, z: head.z - fz*s, d: Lw + 8 - s }); }
+    const last = tr[tr.length - 1], step = Math.hypot(head.x - last.x, head.y - last.y, head.z - last.z);
+    if (step > .2) tr.push({ x: head.x, y: head.y, z: head.z, d: last.d + step });
+    const dHead = tr[tr.length - 1].d + (step > .2 ? 0 : step); while (tr.length > 2 && tr[1].d < dHead - Lw - 8) tr.shift();
+    for (let i = 0; i < PD_N; i++) { if (i === 0) pdB[0].copy(head); else pdTrailAt(tr, dHead - i/(PD_N - 1)*Lw, pdB[i]); }
+    // swimming ripple, growing from the neck to the tail, plus a bank into the turn that eases off toward the tail
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < PD_N; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(PD_N - 1, i + 1), src = pass ? pdP.value : pdB;
+      pdA.subVectors(src[a], src[b]).normalize(); pdC.copy(dUp).addScaledVector(pdA, -pdA.dot(dUp)).normalize(); pdE.crossVectors(pdA, pdC);
+      if (!pass) { const s = i/(PD_N - 1)*DRAGON_L, A = .55*THREE.MathUtils.smoothstep(s, 0, 50), ph = s*2*Math.PI/90 - t*4.2;
+        pdP.value[i].copy(pdB[i]).addScaledVector(pdE, A*Math.sin(ph)).addScaledVector(pdC, A*.4*Math.sin(ph + 1.3)); continue; }
+      pdC.crossVectors(pdE, pdA); const r = u.roll*(1 - .6*i/(PD_N - 1)), c = Math.cos(r), sn = Math.sin(r);
+      pdF.value[i].copy(pdA); pdS.value[i].copy(pdE).multiplyScalar(c).addScaledVector(pdC, sn); pdU.value[i].copy(pdC).multiplyScalar(c).addScaledVector(pdE, -sn);
+    }
+    // wings ride on the shoulders and flap: about one beat a second, quicker while climbing
+    const f = WING_S/DRAGON_L*(PD_N - 1), j = Math.floor(f), w = f - j, L = (A, o) => o.copy(A[j]).lerp(A[j + 1], w);
+    L(pdS.value, pdA).normalize().multiplyScalar(PD_SC); L(pdU.value, pdC).normalize().multiplyScalar(PD_SC); L(pdF.value, pdE).normalize(); L(pdP.value, pdV).addScaledVector(pdE, WING_S*PD_SC);
+    u.wr.matrix.makeBasis(pdA, pdC, pdE.multiplyScalar(-PD_SC)).setPosition(pdV); u.wr.matrixWorldNeedsUpdate = true;
+    u.ph += dt*2*Math.PI/(p.vy > .25 ? .65 : 1); const a = .6*Math.sin(u.ph) + .12, b = .5*Math.sin(u.ph - .9) + .05, W = u.W;
+    if (W.WingInR) { W.WingInR.rotation.z = a; W.WingOutR.rotation.z = b; W.WingInL.rotation.z = -a; W.WingOutL.rotation.z = -b; }
+  }
   const meshes = new Map(), planes3 = new Map();
   let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
   const proj = (x, y, z) => { vtmp.copy(W3(x, y, rigZ - z*ZS)).project(camera); return { X: (vtmp.x + 1)/2*W, Y: (1 - vtmp.y)/2*H, s: 1, behind: vtmp.z > 1 }; };
@@ -906,6 +974,7 @@ function tvMain(){
       let g = planes3.get(p.id); if (g && g.userData.plane !== p.plane && planeTpl[p.plane]) { scene.remove(g); g = null; }
       if (!g) { g = makePlane(p.color, p.plane); planes3.set(p.id, g); }
       const H = planeOf(p.plane), u = g.userData, k = Math.min(1, dt*H.roll);
+      if (u.dragon) { u.roll += (clamp(-p.vx*.35, -H.bank, H.bank) - u.roll)*k; pilotDragonTick(g, p, t, dt); continue; }
       g.position.copy(W3(p.x, p.y, rigZ)); g.position.y += H.heli ? Math.sin(t*1.3 + p.x)*.25 + Math.sin(t*3.1)*.08 : Math.sin(t*2 + p.x)*.3*(H.span > 10 ? .6 : 1);
       g.rotation.set(0, yawAt(rigZ) - p.vx*H.yaw, 0);
       // roll and pitch ease toward their targets at each craft's own rate (a jetliner rolls slowly, a biplane snaps over)
@@ -950,7 +1019,7 @@ function tvMain(){
     // chase camera: close behind so the planes look big, backing off only as far as needed to keep every pilot in view
     const tv = Math.tan(camera.fov*Math.PI/360);
     const need = ps.length ? Math.max(...ps.map(p => Math.max((Math.abs(p.x - ax*.5)*XS + planeOf(p.plane).span*.6)/(tv*camera.aspect*.85), (Math.abs(p.y - ay*.5)*YS + planeOf(p.plane).span*.35)/(tv*.85)))) : 0;
-    camD += (clamp(need, 15, 42) - camD)*Math.min(1, dt*1.5);
+    camD += (clamp(need, Math.max(15, ...ps.map(p => planeOf(p.plane).cam || 15)), 42) - camD)*Math.min(1, dt*1.5); // a dragon's long tail needs the camera a bit further back
     const want = W3(ax*.5, ay*.5 + .3*camD/15, rigZ + camD);
     if (!camPos) camPos = want.clone(); camPos.x += (want.x - camPos.x)*Math.min(1, dt*3); camPos.y += (want.y - camPos.y)*Math.min(1, dt*3); camPos.z = want.z;
     camera.position.copy(camPos); if (shake) camera.position.add(vtmp.set((Math.random() - .5)*shake*1.5, (Math.random() - .5)*shake*1.5, 0));
