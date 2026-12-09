@@ -5,6 +5,14 @@ Builds three planes from code and exports each as a .glb file:
   trainer.glb   - single-engine low-wing sport trainer
   biplane.glb   - open-cockpit stunt biplane with a radial engine
   jetliner.glb  - twin-engine airliner-style jet
+  seaplane.glb, helicopter.glb
+  b29.glb       - four-engine WWII heavy bomber in polished aluminium (like the flying B-29 "Doc")
+  b2.glb        - flying-wing stealth bomber (B-2 style)
+  f117.glb      - faceted stealth fighter (F-117 style)
+  f16.glb       - single-engine fly-by-wire fighter (F-16 style)
+  f20.glb       - light shark-nosed fighter (F-20 style)
+  v22.glb       - tiltrotor (V-22 style); the "Tilt*" nodes swing the nacelles from hover to cruise
+Military shapes are simplified from public 3-views at real-life size (metres).
 
 Run on Windows (PowerShell 7), from the repo folder:
   & "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe" -b -P blender\\build_planes.py
@@ -58,6 +66,11 @@ def setup_mats():
     mat('Skin', srgb(0xe0ac85), 0, .6)
     mat('Suit', srgb(0x3d5a80), 0, .8)
     mat('Helmet', srgb(0xf4f4f0), .1, .3)
+    mat('Bare', srgb(0xd5d8dc), .85, .24)     # polished aluminium
+    mat('Stealth', srgb(0x3b3e44), .1, .6)    # B-2 grey
+    mat('Black', srgb(0x1d1e22), .15, .55)    # F-117
+    mat('Grey', srgb(0x9aa2aa), .15, .5)      # F-16 light grey
+    mat('Navy', srgb(0x6e767e), .15, .55)     # V-22 grey
 
 # ---------------------------------------------------------------- mesh helpers
 class Builder:
@@ -282,14 +295,14 @@ def bake_ao(obs, dist=1.2, samples=64):
 def finish(root_name, parts, fname):
     root = bpy.data.objects.new(root_name, None); bpy.context.collection.objects.link(root)
     for p in parts: p.parent = root
-    bake_ao([p for p in parts if p.type == 'MESH' and not p.name.startswith('Spin')])
+    bake_ao([o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.name.startswith('Spin')])
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, fname)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_apply=True,
                               export_texcoords=False, export_normals=True, export_animations=False,
                               export_vertex_color='ACTIVE', export_all_vertex_colors=False,
                               export_materials='EXPORT', export_extras=False, use_selection=False)
-    tris = sum(len(o.data.polygons) for o in parts if o.type == 'MESH')
+    tris = sum(len(o.data.polygons) for o in bpy.context.scene.objects if o.type == 'MESH')
     print(f'{fname}: {os.path.getsize(path)/1024:.0f} KB, {tris} faces')
 
 def build_trainer():
@@ -497,7 +510,220 @@ def build_helicopter():
     tail = rotor('SpinTail', V((.24, -6.3, 1.0)), V((1, 0, 0)), V((0, 0, 1)), .72, .13, blades=2, hub_r=.06, t=.12)
     finish('Helicopter', [body, main, tail], 'helicopter.glb')
 
+# ---------------------------------------------------------------- military aircraft
+def hull(B, pts, mat_fn):
+    """Faceted convex solid around the points (flat-shaded, like stealth panels)."""
+    bm2 = bmesh.new()
+    vs = [bm2.verts.new(V(p)) for p in pts]
+    bmesh.ops.convex_hull(bm2, input=vs)
+    for f in list(bm2.faces):
+        cen = f.calc_center_median()
+        nf = B.face([B.bm.verts.new(v.co) for v in f.verts], mat_fn(0, 0, cen))
+        if nf: nf.smooth = False
+    bm2.free()
+
+def missile(B, c, L=2.9, r=.065):
+    B.lathe([(.001, -L / 2), (r, -L / 2 + .1), (r, L / 2 - .35), (r * .6, L / 2 - .1), (.001, L / 2)], c, V((0, 1, 0)), const('Paint'), seg=12)
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2; d = V((math.cos(a), 0, math.sin(a)))
+        B.box(c + d * (r + .08) + V((0, -L / 2 + .25, 0)), (.16 if k % 2 == 0 else .02, .3, .02 if k % 2 == 0 else .16), 'Trim', Matrix.Rotation(-a, 4, 'Y'))
+
+def build_b29():
+    """Four-engine heavy bomber, bare aluminium (span 43.1 m, length 30.2 m)."""
+    reset(); B = Builder()
+    R = 1.45
+    keys = [(14.8, -.1, .12, .12, .12, 2), (14.35, -.05, .85, .85, .85, 2), (13.5, 0, 1.25, 1.25, 1.25, 2), (12.4, 0, 1.42, 1.42, 1.42, 2),
+            (11.4, 0, R, R, R, 2), (-7.0, 0, R, R, R, 2), (-10.5, .15, 1.2, 1.2, 1.1, 2), (-13.5, .42, .65, .65, .55, 2), (-14.7, .5, .38, .38, .32, 2)]
+    def fus_m(i, j, c):
+        if c.y > 12.0: return 'Dark' if j % 5 == 0 else 'Glass'      # fully glazed nose with frames
+        if c.y < -14.2: return 'Glass'                                 # tail gunner
+        return 'Bare'
+    superellipse_body(B, keys, fus_m, seg=40)
+    pilot(B, V((-.5, 12.3, -.55)), 1.0); pilot(B, V((.5, 12.3, -.55)), 1.0)
+    # gun turrets: two on top, two underneath, each with twin guns
+    for y, up in ((8.8, 1), (-2.6, 1), (6.2, -1), (-5.6, -1)):
+        o = V((0, y, up * 1.36))
+        B.lathe([(.62, -.08), (.6, .15), (.44, .36), (.001, .48)], o, V((0, 0, up)), const('Bare'), seg=20)
+        for sx in (-.12, .12): strut(B, o + V((sx, .2, up * .24)), o + V((sx, 1.5, up * .24)), .045, 'Dark', seg=6)
+    for sx in (-.12, .12): strut(B, V((sx, -14.6, .55)), V((sx, -15.7, .55)), .045, 'Dark', seg=6)   # tail guns
+    B.mark()
+    # wing: long, high aspect ratio, slight dihedral
+    surface(B, V((0, 3.0, -.25)), V((1, 0, .08)), 21.55, (5.4, 2.0), .12, lambda i, j, c: 'Trim' if abs(c.x) > 20.3 else 'Bare',
+            t=.17, camber=.03, stations=[0, .15, .35, .6, .85, .93, 1], twist=(2, -1))
+    for x in (7.2, 13.1):   # engine nacelles
+        zc = -.25 + x * .08 - .12; o = V((x, 3.0 - .12 * x, zc))
+        B.lathe([(.5, 3.05), (.82, 2.95), (.9, 2.4), (.88, .8), (.8, -1.5), (.52, -3.6), (.08, -4.7)], o, V((0, 1, 0)),
+                lambda i, j, c: 'Trim' if i == 0 else 'Bare', seg=28, cap1=False)
+        B.lathe([(.001, -3.8), (.001, -4.2)], o, V((0, 1, 0)), const('Dark'), seg=6)
+    surface(B, V((.3, -11.0, .75)), V((1, 0, 0)), 7.0, (4.2, 1.7), .12, lambda i, j, c: 'Trim' if abs(c.x) > 6.0 else 'Bare', t=.1, camber=0)
+    B.lathe([(.42, -.05), (.38, .15), (.2, .3), (.001, .34)], V((1.38, -6.8, .35)), V((1, 0, 0)), const('Glass'), seg=16)  # sighting blister
+    nav_lights(B, V((-21.6, .4, 1.5)), V((21.6, .4, 1.5)))
+    B.mirror_x()
+    # tall fin with a long dorsal fillet
+    surface(B, V((0, -7.8, 1.2)), V((0, -.62, 1)).normalized(), 5.9, (6.0, 2.4), 0, lambda i, j, c: 'Trim' if c.z > 4.6 else 'Bare', t=.11, camber=0, cap_root=False)
+    surface(B, V((0, -4.8, 1.2)), V((0, -1, .38)).normalized(), 3.6, (3.4, 2.2), 0, const('Bare'), t=.1, camber=0, cap_root=False, tip=False)
+    body = B.to_object('Body', sharp=0.75)
+    props = []
+    for k, x in enumerate((-13.1, -7.2, 7.2, 13.1)):
+        ax = abs(x); zc = -.25 + ax * .08 - .12
+        props.append(propeller(f'SpinProp{k + 1}', V((x, 3.0 - .12 * ax + 3.1, zc)), 2.52, blades=4, chord=.3, spinner=(.32, .55), mat_spin='Bare'))
+    finish('B29', [body] + props, 'b29.glb')
+
+def naca_yt(t, x):
+    return 5 * t * (.2969 * math.sqrt(max(x, 0)) - .126 * x - .3516 * x * x + .2843 * x ** 3 - .1036 * x ** 4)
+
+def build_b2():
+    """Flying-wing stealth bomber (span 52.4 m, length 21 m): 33 deg leading edge, saw-tooth trailing edge."""
+    reset(); B = Builder()
+    tanle = math.tan(math.radians(33))
+    LE = lambda x: 10.5 - tanle * x
+    def interp(pts, x):
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            if x <= x1: return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+        return pts[-1][1]
+    TE = lambda x: interp([(0, -10.3), (5.4, -6.8), (11.0, -10.4), (26.2, -8.0)], x)
+    TK = lambda x: interp([(0, .13), (2.6, .13), (7, .11), (12, .09), (26.2, .08)], x)
+    def top(x, y):
+        c = LE(x) - TE(x); return naca_yt(TK(x), (LE(x) - y) / c) * c
+    sts = [0, 1.2, 2.6, 4, 5.4, 7, 9, 11, 13.5, 16, 19, 22, 24.5, 25.6, 26.2]
+    rings = []
+    for x in sts:
+        c = LE(x) - TE(x); foil = naca(TK(x), .012)
+        rings.append([V((x, LE(x) - fx * c, fy * c)) for fx, fy in foil])
+    def wm(i, j, c):
+        if c.x > 24.0: return 'Trim'
+        if c.x > 13 and c.y < TE(c.x) + 1.1: return 'Dark'     # elevon hinge strip, dark
+        return 'Stealth'
+    B.mark()
+    B.loft(rings, wm, cap0=False, cap1=True)
+    # engine humps with intakes on top
+    xe = 4.4
+    ek = [(6.5, top(xe, 6.5) - .2, .15, .1, .1, 2)] + [(y, top(xe, y) - .25, w, h, .2, 2.6) for y, w, h in ((5.7, 1.25, .45), (4.0, 1.45, .62), (0.5, 1.4, .55), (-2.5, 1.0, .3))] + [(-3.8, top(xe, -3.8) - .2, .2, .08, .1, 2)]
+    superellipse_body(B, ek, lambda i, j, c: 'Dark' if c.y > 5.9 or c.y < -2.6 else ('Trim' if c.y > 5.3 else 'Stealth'), seg=24, steps=3, cx=xe)
+    B.mirror_x()
+    # cockpit hump with small windows
+    ck = [(9.6, top(0, 9.6) - .1, .08, .06, .06, 2)] + [(y, top(0, y) - .25, w, h, .25, 2.5) for y, w, h in ((8.6, .9, .55), (7.0, 1.2, .72), (4.5, 1.25, .65), (1.5, .9, .4))] + [(-.5, top(0, -.5) - .2, .1, .05, .1, 2)]
+    superellipse_body(B, ck, lambda i, j, c: 'Glass' if 7.4 < c.y < 9.0 and c.z > top(0, c.y) + .1 else 'Stealth', seg=28, steps=3)
+    body = B.to_object('Body', sharp=0.6)
+    finish('B2', [body], 'b2.glb')
+
+def build_f117():
+    """Faceted stealth fighter (span 13.2 m, length 20.1 m)."""
+    reset(); mat('Glass', srgb(0x8a6a20), .7, .08, alpha=.75); B = Builder()
+    m = lambda i, j, c: 'Glass' if 2.8 < c.y < 6.2 and c.z > .8 else 'Black'
+    body = [(0, 10.0, 0), (0, 7.0, .55), (0, 4.8, 1.15), (0, 2.6, 1.3), (0, -1.0, 1.15), (0, -6.5, .75), (0, -9.9, .4), (0, 7.2, -.3), (0, -9.9, -.15)]
+    for sx in (-1, 1):
+        body += [(sx * .7, 6.6, .35), (sx * .6, 4.4, .85), (sx * .75, 2.6, .95), (sx * 1.3, -1, .75), (sx * 1.4, -6.5, .55), (sx * 1.5, -9.9, .35),
+                 (sx * 1.4, 6.0, 0), (sx * 2.5, 1.5, .05), (sx * 2.5, -4, .05), (sx * 1.8, -9.9, .05),
+                 (sx * .8, 7.5, -.25), (sx * 2.0, 2.5, -.4), (sx * 2.0, -5, -.4), (sx * 1.6, -9.9, -.2)]
+    hull(B, body, m)
+    B.box(V((0, -9.95, .12)), (3.0, .25, .2), 'Dark')   # flat "platypus" exhaust slot
+    B.mark()
+    hull(B, [(2.2, 4.6, .05), (2.2, .5, .42), (2.2, .5, -.33), (2.2, -3.6, .05), (4.5, -2.6, .16), (4.5, -2.6, -.1), (6.6, -5.9, .03), (6.35, -6.05, .03)],
+         lambda i, j, c: 'Trim' if c.x > 5.7 else 'Black')
+    n = V((.675, 0, -.736)) * .05
+    tail = []
+    for p in ((.9, -5.6, .7), (.9, -8.6, .6), (3.3, -8.0, 2.9), (3.3, -9.6, 2.9)):
+        tail += [tuple(V(p) + n), tuple(V(p) - n)]
+    hull(B, tail, lambda i, j, c: 'Trim' if c.z > 1.95 else 'Black')
+    B.mirror_x()
+    ob = B.to_object('Body', sharp=0.2)
+    finish('F117', [ob], 'f117.glb')
+
+def build_f16():
+    """Single-engine fly-by-wire fighter (span 9.96 m with tip missiles, length 15.06 m)."""
+    reset(); B = Builder()
+    keys = [(8.0, .1, .04, .04, .04, 2), (7.3, .1, .33, .32, .3, 2), (6.0, .1, .52, .52, .46, 2.1), (4.8, .1, .62, .6, .55, 2.2), (3.0, .05, .78, .6, .7, 2.5),
+            (1.0, 0, .98, .62, .75, 2.7), (-1.5, 0, 1.0, .72, .72, 2.7), (-4.0, .05, .85, .68, .66, 2.4), (-6.0, .1, .6, .6, .58, 2.1), (-6.9, .1, .52, .52, .52, 2)]
+    superellipse_body(B, keys, lambda i, j, c: 'Grey', seg=36)
+    # chin intake
+    ik = [(4.3, -.72, .55, .32, .36, 2.6), (3.0, -.75, .56, .4, .42, 2.6), (0.5, -.55, .52, .4, .32, 2.6), (-1.8, -.3, .3, .3, .2, 2.2)]
+    superellipse_body(B, ik, lambda i, j, c: 'Dark' if c.y > 4.2 else 'Grey', seg=24, steps=3)
+    # bubble canopy
+    can = []
+    for k in range(9):
+        t = k / 8; y = 6.1 - 3.8 * t
+        h = .58 * math.sin(math.pi * (t ** .7)) + .02; w = .46 * math.sin(math.pi * min(1, t * 1.1 + .06)) + .02
+        can.append([V((w * math.cos(a), y, .5 + h * math.sin(a))) for a in (math.pi * q / 16 for q in range(17))])
+    B.loft(can, const('Glass'), cap0=False, cap1=False, closed=False)
+    pilot(B, V((0, 4.2, .1)), .95)
+    B.lathe([(.55, 0), (.52, -.5), (.46, -1.0)], V((0, -6.85, .1)), V((0, 1, 0)), lambda i, j, c: 'Metal', seg=24, cap0=False, cap1=False)   # nozzle
+    B.lathe([(.44, -.95), (.15, -.2)], V((0, -6.85, .1)), V((0, 1, 0)), const('Dark'), seg=24, cap0=False)
+    B.mark()
+    surface(B, V((.6, 4.4, .0)), V((1, 0, 0)), .55, (5.0, 3.6), 2.0, const('Grey'), t=.04, camber=0, tip=False)   # strake
+    surface(B, V((.95, .9, 0)), V((1, 0, -.01)), 3.75, (4.6, 1.1), .84, lambda i, j, c: 'Trim' if c.x > 4.3 else 'Grey', t=.05, camber=0, stations=[0, .3, .6, .85, 1], tip=False)
+    B.box(V((4.73, -1.2, 0)), (.08, 2.2, .1), 'Dark')   # tip rail
+    missile(B, V((4.78, -1.1, -.13)))
+    surface(B, V((.75, -4.6, .05)), V((1, 0, -.1)), 2.1, (2.4, .9), .75, const('Grey'), t=.04, camber=0)
+    surface(B, V((.5, -3.2, -.5)), V((.45, 0, -1)).normalized(), .6, (1.3, .7), .5, const('Grey'), t=.05, camber=0)   # ventral fin
+    B.mirror_x()
+    surface(B, V((0, -2.7, .65)), V((0, -.78, 1)).normalized(), 2.75, (3.5, 1.1), 0, const('Trim'), t=.06, camber=0, cap_root=False)
+    ob = B.to_object('Body', sharp=0.7)
+    finish('F16', [ob], 'f16.glb')
+
+def build_f20():
+    """Light single-engine fighter with a flat shark nose (span 8.1 m with tip missiles, length 14.2 m)."""
+    reset(); B = Builder()
+    keys = [(7.3, .0, .04, .02, .02, 2), (6.6, .02, .34, .17, .17, 2), (5.4, .05, .5, .32, .28, 2.2), (4.1, .1, .52, .46, .42, 2.3), (2.8, .1, .55, .52, .5, 2.4),
+            (1.0, .1, .56, .52, .55, 2.5), (-1.5, .12, .6, .55, .55, 2.5), (-4.0, .15, .6, .52, .5, 2.4), (-6.0, .2, .5, .48, .45, 2.2), (-6.9, .2, .45, .44, .42, 2)]
+    superellipse_body(B, keys, lambda i, j, c: 'Trim' if abs(c.z - (-.12)) < .07 and c.y < 5.6 else 'Paint', seg=36)
+    can = []
+    for k in range(9):
+        t = k / 8; y = 4.8 - 3.0 * t
+        h = .5 * math.sin(math.pi * (t ** .7)) + .02; w = .42 * math.sin(math.pi * min(1, t * 1.1 + .06)) + .02
+        can.append([V((w * math.cos(a), y, .45 + h * math.sin(a))) for a in (math.pi * q / 16 for q in range(17))])
+    B.loft(can, const('Glass'), cap0=False, cap1=False, closed=False)
+    pilot(B, V((0, 3.4, .05)), .95)
+    B.lathe([(.46, 0), (.44, -.45)], V((0, -6.85, .2)), V((0, 1, 0)), const('Metal'), seg=24, cap0=False, cap1=False)
+    B.lathe([(.42, -.4), (.12, .2)], V((0, -6.85, .2)), V((0, 1, 0)), const('Dark'), seg=24, cap0=False)
+    B.mark()
+    ik = [(2.7, .05, .22, .34, .34, 2.6), (1.6, .05, .32, .42, .42, 2.6), (-1.5, .05, .3, .42, .42, 2.5), (-3.2, .1, .1, .25, .25, 2.2)]
+    superellipse_body(B, ik, lambda i, j, c: 'Dark' if c.y > 2.6 else 'Paint', seg=20, steps=3, cx=.72)   # side intakes
+    surface(B, V((.5, 3.6, -.12)), V((1, 0, 0)), .5, (4.3, 3.0), 2.0, const('Paint'), t=.035, camber=0, tip=False)   # LERX
+    surface(B, V((.85, .7, -.12)), V((1, 0, -.02)), 3.2, (3.3, 1.35), .45, lambda i, j, c: 'Trim' if c.x > 3.7 else 'Paint', t=.045, camber=0, stations=[0, .3, .6, .85, 1], tip=False)
+    missile(B, V((4.1, -.1, -.15)))
+    surface(B, V((.5, -4.5, .0)), V((1, 0, .05)), 2.0, (1.9, .8), .7, const('Paint'), t=.04, camber=0)
+    B.mirror_x()
+    surface(B, V((0, -2.5, .55)), V((0, -.72, 1)).normalized(), 2.5, (3.2, 1.0), 0, const('Trim'), t=.06, camber=0, cap_root=False)
+    ob = B.to_object('Body', sharp=0.7)
+    finish('F20', [ob], 'f20.glb')
+
+def build_v22():
+    """Tiltrotor (11.6 m rotors, 25.8 m tip to tip, length 17.5 m). Built in hover mode: nacelles point up.
+    The game turns the 'Tilt' nodes to swing them forward into cruise."""
+    reset(); B = Builder()
+    keys = [(8.6, -.2, .1, .1, .1, 2), (8.0, -.15, .72, .6, .7, 2.2), (7.0, 0, 1.05, .95, 1.0, 2.6), (5.5, .1, 1.2, 1.15, 1.15, 3.4), (3.0, .1, 1.25, 1.2, 1.2, 3.8),
+            (-2.5, .1, 1.25, 1.2, 1.2, 3.8), (-4.8, .4, 1.1, .95, .8, 3.2), (-7.0, .9, .7, .6, .35, 2.6), (-8.9, 1.25, .3, .3, .15, 2)]
+    def fus_m(i, j, c):
+        if 6.0 < c.y < 8.0 and c.z > -.1: return 'Glass'
+        if abs(c.z - (-.35)) < .09 and c.y < 6: return 'Trim'
+        return 'Navy'
+    superellipse_body(B, keys, fus_m, seg=36)
+    pilot(B, V((-.45, 6.6, -.55)), 1.0); pilot(B, V((.45, 6.6, -.55)), 1.0)
+    strut(B, V((.45, 7.6, -.25)), V((.6, 9.8, -.3)), .05, 'Dark')   # refuelling probe
+    B.mark()
+    superellipse_body(B, [(2.6, -.85, .08, .2, .2, 2.4), (1.6, -.85, .48, .42, .35, 3), (-2.0, -.85, .48, .42, .35, 3), (-3.3, -.8, .1, .25, .2, 2.4)], const('Navy'), seg=20, steps=3, cx=1.2)   # sponson
+    surface(B, V((0, 1.6, 1.55)), V((1, 0, .03)), 6.45, (2.55, 2.55), -.1, const('Navy'), t=.21, camber=.02, tip=False)   # forward-swept wing
+    surface(B, V((0, -7.2, 1.3)), V((1, 0, 0)), 2.75, (1.7, 1.5), .05, const('Navy'), t=.1, camber=0, tip=False)
+    surface(B, V((2.75, -6.7, .3)), V((0, -.15, 1)).normalized(), 2.4, (1.9, 1.3), 0, const('Trim'), t=.1, camber=0)   # twin fins
+    B.mirror_x()
+    body = B.to_object('Body', sharp=0.7)
+    parts = [body]
+    for side, nm in ((-1, 'L'), (1, 'R')):
+        pivot = V((side * 7.1, 1.1, 1.65))
+        tilt = bpy.data.objects.new('Tilt' + nm, None); bpy.context.collection.objects.link(tilt); tilt.location = pivot
+        N = Builder()
+        N.lathe([(.05, -2.0), (.45, -1.75), (.62, -.9), (.66, .5), (.6, 1.6), (.42, 2.15)], pivot, V((0, 0, 1)),
+                lambda i, j, c: 'Trim' if i == 3 else 'Navy', seg=28, cap1=True)
+        nac = N.to_object('Nacelle' + nm, origin=pivot); nac.parent = tilt; nac.location = (0, 0, 0)
+        hub = pivot + V((0, 0, 2.55))
+        rot = rotor('SpinRotor' + nm, hub, V((0, 0, 1)), V((1, 0, 0)), 5.79, .55, blades=3, hub_r=.36)
+        rot.parent = tilt; rot.location = hub - pivot
+        parts.append(tilt)
+    finish('V22', parts, 'v22.glb')
+
 if __name__ == '__main__':
     only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    for n, f in (('trainer', build_trainer), ('biplane', build_biplane), ('jetliner', build_jetliner), ('seaplane', build_seaplane), ('helicopter', build_helicopter)):
+    for n, f in (('trainer', build_trainer), ('biplane', build_biplane), ('jetliner', build_jetliner), ('seaplane', build_seaplane), ('helicopter', build_helicopter),
+                 ('b29', build_b29), ('b2', build_b2), ('f117', build_f117), ('f16', build_f16), ('f20', build_f20), ('v22', build_v22)):
         if not only or n in only: f()

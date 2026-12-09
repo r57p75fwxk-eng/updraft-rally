@@ -159,13 +159,21 @@ const COLORS = ['#ff5a4e','#2ec4b6','#ffd23f','#b388ff','#ff8fd0','#8be36b'];
 //  bank = most it rolls in a turn (radians), roll = how fast it rolls, pitch = nose up/down with climb, yaw = nose into the turn
 //  heavy = has momentum: it takes a moment to get moving and to stop (critically damped, so it never overshoots)
 //  heli = hovers level: tilts a little toward where it's going instead of banking, nose slightly down in forward flight
+//  tilt = tiltrotor: nacelles stand up (hover) in the lobby and swing forward into cruise when the round starts
 // The hitbox is the same small point for every craft, so bigger models don't hit more hoops or more storms.
 const PLANES = [
   {id:'trainer',    name:'Sport trainer', note:'all-rounder', span:8.8,  rx:5,   ry:5,   climb:9,   sink:9,   bank:.85, roll:6,   pitch:.12, yaw:.06},
   {id:'biplane',    name:'Stunt biplane', note:'nimble',      span:7.8,  rx:6.5, ry:6,   climb:9,   sink:9,   bank:1.2, roll:11,  pitch:.18, yaw:.05},
   {id:'seaplane',   name:'Seaplane',      note:'heavy floats', span:14.5, rx:3.4, ry:3, climb:1.05, sink:1.7, bank:.5,  roll:2.2, pitch:.08, yaw:.07, heavy:true},
   {id:'helicopter', name:'Helicopter',    note:'hovers, slides', span:9.8, rx:5.8, ry:6.5, climb:2.2, sink:2.6, bank:.22, roll:4, pitch:.05, yaw:0, heli:true},
-  {id:'jetliner',   name:'Jetliner',      note:'biggest, heaviest', span:18, rx:2.9, ry:2.6, climb:.95, sink:1.5, bank:.4, roll:1.2, pitch:.05, yaw:.03, heavy:true}];
+  {id:'jetliner',   name:'Jetliner',      note:'biggest, heaviest', span:18, rx:2.9, ry:2.6, climb:.95, sink:1.5, bank:.4, roll:1.2, pitch:.05, yaw:.03, heavy:true},
+  // military craft (real spans: F-16 10 m, F-20 8.1 m, F-117 13.2 m, V-22 25.8 m rotor tip to tip, B-29 43.1 m, B-2 52.4 m)
+  {id:'f16',        name:'F-16 fighter',  note:'fastest rolls', span:8.6, rx:7.5, ry:7,   climb:12,  sink:12,  bank:1.4, roll:14,  pitch:.2,  yaw:.03},
+  {id:'f20',        name:'F-20 fighter',  note:'light, quick',  span:7.8, rx:7,   ry:6.8, climb:11,  sink:11,  bank:1.3, roll:12,  pitch:.2,  yaw:.04},
+  {id:'f117',       name:'F-117 stealth', note:'steady glider', span:10.2, rx:4.2, ry:4,  climb:4,   sink:5,   bank:.7,  roll:3.5, pitch:.1,  yaw:.05},
+  {id:'v22',        name:'V-22 tiltrotor', note:'rotors tilt', span:14.5, rx:4,   ry:4.6, climb:2.6, sink:3,   bank:.45, roll:3,   pitch:.07, yaw:.04, tilt:true},
+  {id:'b29',        name:'B-29 bomber',   note:'4 props, like Doc', span:19.5, rx:2.6, ry:2.4, climb:.85, sink:1.4, bank:.42, roll:1.1, pitch:.05, yaw:.04, heavy:true},
+  {id:'b2',         name:'B-2 stealth',   note:'flying wing', span:21, rx:2.8, ry:2.5, climb:1,   sink:1.6, bank:.38, roll:1.4, pitch:.04, yaw:0, heavy:true}];
 const planeOf = id => PLANES.find(q => q.id === id) || PLANES[0];
 const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => planeOf(id).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
@@ -660,8 +668,8 @@ function tvMain(){
     const T = planeTpl[id]; if (!T) { const g = makeSimplePlane(color); g.userData.plane = 'simple'; return g; }
     const g = new THREE.Group(), body = new THREE.Group(), m = T.m.clone(true), spins = []; g.add(body); body.add(m);
     m.scale.setScalar(T.s); m.position.copy(T.c).multiplyScalar(-T.s);
-    let trim = null; m.traverse(o => { if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
-    g.userData = { body, spins, plane: id }; scene.add(g); return g;
+    let trim = null; const tilts = []; m.traverse(o => { if (o.name.startsWith('Tilt')) tilts.push(o); if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
+    g.userData = { body, spins, tilts, plane: id }; scene.add(g); return g;
   }
   const ringMatProto = M(0xffc23d, { emissive: 0xff9a00, emissiveIntensity: .55, roughness: .3, metalness: .6 });
   const stormM = M(0x6a6488, { roughness: 1, flatShading: true, emissive: 0x1a1630 }), boltM = new THREE.MeshBasicMaterial({ color: 0xffe14d });
@@ -791,6 +799,7 @@ function tvMain(){
       u.pitch = (u.pitch || 0) + (pt - (u.pitch || 0))*Math.min(1, dt*(H.heli ? 3 : H.roll*.8));
       u.body.rotation.set(u.pitch, 0, u.roll + Math.sin(t*20)*p.wob*.25);
       for (const sp of u.spins) sp.rotation[sp.userData.axis || 'z'] += dt*(sp.userData.rate || 60);
+      if (u.tilts && u.tilts.length) { u.tilt = (u.tilt || 0) + ((state === 'play' ? -Math.PI/2 : state === 'count' ? -Math.PI/4 : 0) - (u.tilt || 0))*Math.min(1, dt*1.2); for (const n of u.tilts) n.rotation.x = u.tilt; }
     }
     // course objects
     const seen = new Set();
