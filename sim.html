@@ -698,6 +698,34 @@ function tvMain(){
     Object.assign(ud, { k, arms: [by('ArmL'), by('ArmR')], head: by('Head'), pupils, tongue: by('Tongue'), prop: by('Prop'), lab, pz: .035 });
     return m;
   }
+  // realistic moss for KeevQuatch's shoulders: a soft damp cushion covered in hundreds of tiny tufts in mixed greens,
+  // with a few stringy strands hanging over the edge (one InstancedMesh each, so it stays cheap)
+  const mossTuftG = new THREE.IcosahedronGeometry(1, 0), mossStrandG = new THREE.ConeGeometry(1, 1, 5).rotateX(Math.PI).translate(0, -.5, 0);
+  const mossMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), mossBaseM = M(0x33491a, { roughness: 1, metalness: 0 });
+  const MOSS = [0x2f4a16, 0x3d5c1c, 0x4c6e22, 0x5f8028, 0x739432, 0x88a33c, 0x6a7a2a, 0x5a5a22];
+  function mossPatch(sd){
+    let seed = sd > 0 ? 77 : 31; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const g = new THREE.Group(), RX = .115, RY = .032, RZ = .105;
+    const base = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), mossBaseM); base.scale.set(RX, RY, RZ); g.add(base);
+    const N = 480, tufts = new THREE.InstancedMesh(mossTuftG, mossMat, N), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      const a = rnd()*Math.PI*2, r = Math.sqrt(rnd())*.97, x = Math.cos(a)*r, z = Math.sin(a)*r, h = Math.sqrt(Math.max(0, 1 - r*r));
+      const clump = .6 + .4*Math.sin(x*9 + sd)*Math.cos(z*11);          // lumpy cushion, not a smooth dome
+      const s = (.0045 + rnd()*.0085) * (1.2 - r*.5);
+      e.set(rnd()*3, rnd()*3, rnd()*3); q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(x*RX, h*RY*(.8 + .5*clump) + s*.4, z*RZ), q, new THREE.Vector3(s, s*(1.4 + rnd()), s)); tufts.setMatrixAt(i, m4);
+      c.setHex(MOSS[Math.floor(rnd()*MOSS.length)]).multiplyScalar(.75 + .25*h + rnd()*.2); tufts.setColorAt(i, c);   // tips catch more light
+    }
+    tufts.castShadow = true; g.add(tufts);
+    const NS = 9, strands = new THREE.InstancedMesh(mossStrandG, mossMat, NS);
+    for (let i = 0; i < NS; i++) {
+      const a = (sd > 0 ? -.9 : Math.PI - .9) + rnd()*1.8, x = Math.cos(a)*RX*.95, z = Math.sin(a)*RZ*.95, len = .03 + rnd()*.05, w = .004 + rnd()*.004;
+      e.set(Math.sin(a)*.25, 0, -Math.cos(a)*.25*sd*sd); q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(w, len, w)); strands.setMatrixAt(i, m4);
+      c.setHex(MOSS[Math.floor(rnd()*4)]).multiplyScalar(.8); strands.setColorAt(i, c);
+    }
+    g.add(strands); return g;
+  }
   function makeKeevan(root){
     // KeevQuatch in 3D: original dancing giant, unit height 1 (scaled to size), feet at y = 0
     const k = new THREE.Group(), fur = M(0x7a5236, { roughness: 1, flatShading: true }), dark = M(0x4d3220, { roughness: 1, flatShading: true }), skin = M(0xd2aa82, { roughness: .9 });
@@ -705,7 +733,7 @@ function tvMain(){
     for (const sd of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .3, 8), dark); leg.position.set(sd*.12, .15, 0); k.add(leg); const foot = new THREE.Mesh(sphG, dark); foot.scale.set(.12, .05, .18); foot.position.set(sd*.13, .03, -.06); k.add(foot); ud['leg' + sd] = leg; ud['foot' + sd] = foot; }
     const body = new THREE.Mesh(shaggy(1, 3, .22, 1), fur); body.scale.set(.27, .3, .22); body.position.y = .52; body.castShadow = true; k.add(body);
     const belly = new THREE.Mesh(sphG, M(0xa77b55, { roughness: 1 })); belly.scale.set(.15, .19, .06); belly.position.set(0, .5, -.17); k.add(belly);
-    for (const sd of [-1, 1]) { const moss = new THREE.Mesh(shaggy(1, 1, .4, sd*5), M(0x6a9b3c, { roughness: 1, flatShading: true })); moss.scale.set(.1, .05, .1); moss.position.set(sd*.18, .74, 0); k.add(moss); }
+    for (const sd of [-1, 1]) { const moss = mossPatch(sd); moss.position.set(sd*.18, .735, 0); k.add(moss); }
     const arms = [];
     for (const sd of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sd*.24, .7, 0); const arm = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .3, 4, 8), fur); arm.position.y = .17; piv.add(arm); const hand = new THREE.Mesh(sphG, dark); hand.scale.setScalar(.07); hand.position.y = .36; piv.add(hand); k.add(piv); arms.push(piv); }
     const head = new THREE.Group(); head.position.y = .92; k.add(head);
