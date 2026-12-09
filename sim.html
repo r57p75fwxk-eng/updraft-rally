@@ -730,7 +730,8 @@ function tvMain(){
   for (const [key, file] of [['cloud', 'storm.png'], ['flash', 'storm-flash.png']]) {
     stormMats[key] = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: true });
     new THREE.TextureLoader().load('assets/world/' + file, tx => { tx.colorSpace = THREE.SRGBColorSpace; stormMats[key].map = tx; stormMats[key].needsUpdate = true; if (++stormLoaded === 2) stormMats.ready = true; }, undefined, e => console.warn('storm picture failed to load', file, e)); }
-  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch', 'hoop']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
+  // KeevQuatch uses the smoother built-in model (makeKeevan), at Walter's ask; keevquatch.glb is kept but not loaded
+  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'hoop']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
     gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = n !== 'tree-lo'; o.receiveShadow = true; } });
     worldTpl[n] = gl.scene;
     if (n === 'hoop') gl.scene.traverse(o => { if (o.isMesh) Object.assign(o.material, { envMap, envMapIntensity: 1.1 }); });
