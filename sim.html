@@ -780,6 +780,119 @@ function tvMain(){
   let mountains = null;
   gltfLoader.load('assets/world/mountains.glb', gl => { mountains = gl.scene; mountains.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } }); scene.add(mountains); });
   function worldModel(g, n){ const T = worldTpl[n]; if (!T) return null; const m = T.clone(true); g.add(m); return m; }
+  /* ---- Jade Sky Dragon: an original giant sky dragon with big flapping wings (assets/world/dragon.glb + dragon-wings.glb from blender/build_dragon.py), about 205 m long, wingspan about 110 m.
+     Scenery only, like a fly-past: no hitbox and no points, so scores and high scores are unchanged.
+     About every 45 s it makes a 30-second pass: it overtakes the pilots off to one side, arcs high over the course far ahead,
+     then climbs away into the clouds, chasing a glowing pearl, with a deep (synthesized) roar.
+     The model is straight in the file. Each frame every vertex is bent onto a spine that follows the path the head
+     has flown (like a kite tail), plus a slow swimming wave down the body. */
+  const DRAGON_L = 192, DRAGON_N = 97;   // tail tip (m behind the head) and spine samples
+  const dragon = { g: new THREE.Group(), parts: [], ready: false, on: false, tau: 0, next: 7, sd: 1, trail: [], roared: false,
+    P: new Float32Array(DRAGON_N*3), S: new Float32Array(DRAGON_N*3), U: new Float32Array(DRAGON_N*3), F: new Float32Array(DRAGON_N*3), B: new Float32Array(DRAGON_N*3) };
+  dragon.g.visible = false; scene.add(dragon.g);
+  gltfLoader.load('assets/world/dragon.glb', gl => {
+    gl.scene.updateMatrixWorld(true);
+    gl.scene.traverse(o => { if (!o.isMesh) return;
+      const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld);
+      const mat = o.material; if (mat.name === 'GlowEye') Object.assign(mat, { emissive: new THREE.Color(0xffa020), emissiveIntensity: 2.5 }); else Object.assign(mat, { envMap, envMapIntensity: .5 });
+      const pos = geo.attributes.position, n = pos.count, rest = Float32Array.from(pos.array), restN = Float32Array.from(geo.attributes.normal.array);
+      const seg = new Uint16Array(n), fr = new Float32Array(n), dz = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const z = rest[i*3 + 2], s = clamp(z, 0, DRAGON_L), f = s/DRAGON_L*(DRAGON_N - 1); seg[i] = Math.min(DRAGON_N - 2, Math.floor(f)); fr[i] = f - seg[i]; dz[i] = s - z; }
+      geo.attributes.position.setUsage(THREE.DynamicDrawUsage); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+      const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; dragon.g.add(m);
+      dragon.parts.push({ geo, rest, restN, seg, fr, dz });
+    });
+    dragon.ready = true;
+  }, undefined, e => console.warn('dragon model failed to load', e));
+  // big bat-style wings (assets/world/dragon-wings.glb): the inner wing hinges at the shoulder, the outer wing at the elbow,
+  // so each beat sweeps down and the wingtips follow a moment later. The shoulder rides on the bent spine WING_S m behind the head.
+  const WING_S = 28, wings = { root: new THREE.Group(), parts: {} }; wings.root.matrixAutoUpdate = false; dragon.g.add(wings.root);
+  gltfLoader.load('assets/world/dragon-wings.glb', gl => {
+    gl.scene.traverse(o => { if (o.isMesh) { Object.assign(o, { castShadow: true, receiveShadow: true, frustumCulled: false }); Object.assign(o.material, { side: THREE.DoubleSide, envMap, envMapIntensity: .5 }); }
+      if (/^Wing(In|Out)[LR]$/.test(o.name)) wings.parts[o.name] = o; });
+    wings.root.add(gl.scene);
+  }, undefined, e => console.warn('dragon wings failed to load', e));
+  // the glowing pearl it chases (a folk-tale touch), with a soft halo
+  const pearl = new THREE.Mesh(new THREE.SphereGeometry(2.4, 24, 16), new THREE.MeshStandardMaterial({ color: 0xfff6e6, emissive: 0xffe2a8, emissiveIntensity: 1.4, roughness: .15 }));
+  { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,240,200,.9)'); gr.addColorStop(.35, 'rgba(255,214,140,.35)'); gr.addColorStop(1, 'rgba(255,200,120,0)'); x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); halo.scale.setScalar(16); pearl.add(halo); }
+  dragon.g.add(pearl);
+  // the head's flight path for one pass, relative to the pilots: [seconds, x (course units, side), y (up), metres-ahead/ZS]; x is mirrored for a left or right pass
+  const DRAGON_KEYS = [[0, 4.9, 1.4, -36], [3, 4.7, 1.5, -14], [6, 4.4, 1.7, 2], [9, 3.6, 2.0, 12], [12, 1.4, 2.6, 22], [15, -1.6, 3.1, 31], [18, -4.6, 3.8, 41], [21, -7, 7, 55], [24, -10, 18, 73], [27, -13, 36, 95], [30, -15, 58, 119], [33, -16, 80, 143]];
+  function dragonHead(tau, Z0){
+    const K = DRAGON_KEYS, n = K.length; let k = 0; while (k < n - 2 && tau > K[k + 1][0]) k++;
+    const u = (tau - K[k][0])/(K[k + 1][0] - K[k][0]), p = i => K[clamp(i, 0, n - 1)], out = [0, 0, 0];
+    for (let c = 1; c <= 3; c++) { const a = p(k - 1)[c], b = p(k)[c], d = p(k + 1)[c], e = p(k + 2)[c], uu = Math.min(u, 1.5);
+      out[c - 1] = .5*((2*b) + (-a + d)*uu + (2*a - 5*b + 4*d - e)*uu*uu + (-a + 3*b - 3*d + e)*uu*uu*uu); }
+    return W3(out[0]*dragon.sd, out[1] + Math.sin(tau*1.1)*.25, Z0 - out[2]*ZS);
+  }
+  function startDragon(){
+    dragon.on = true; dragon.tau = 0; dragon.roared = false; dragon.sd = Math.random() < .5 ? -1 : 1; dragon.g.visible = true;
+    // start with the body laid out straight behind the head, along its first direction of travel
+    const h0 = dragonHead(0, rigZ), h1 = dragonHead(.1, rigZ - curV*ZS*.1), dir = h1.clone().sub(h0).normalize();
+    dragon.trail = []; for (let s = DRAGON_L + 40; s >= 0; s -= 2) { const q = h0.clone().addScaledVector(dir, -s); dragon.trail.push({ x: q.x, y: q.y, z: q.z, d: DRAGON_L + 40 - s }); }
+  }
+  function trailAt(D, out){ // point on the flown path at distance D along it (binary search)
+    const tr = dragon.trail; let lo = 0, hi = tr.length - 1; if (D <= tr[0].d) { out.set(tr[0].x, tr[0].y, tr[0].z); return; }
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].d < D) lo = m; else hi = m; }
+    const a = tr[lo], b = tr[hi], f = (D - a.d)/Math.max(1e-6, b.d - a.d); out.set(a.x + (b.x - a.x)*f, a.y + (b.y - a.y)*f, a.z + (b.z - a.z)*f);
+  }
+  function roar(){ // original synthesized roar: low growl sweep (noise through a falling band-pass plus a sub saw); muted with the music (M)
+    if (muted || !mus || actx.state !== 'running') return;
+    try { const t0 = actx.currentTime, end = t0 + 2.6, src = actx.createBufferSource(), bp = actx.createBiquadFilter(), g = actx.createGain(), o = actx.createOscillator(), lp = actx.createBiquadFilter(), og = actx.createGain(), lfo = actx.createOscillator(), lg = actx.createGain();
+      src.buffer = mus.noise; src.loop = true; bp.type = 'bandpass'; bp.Q.value = 3; bp.frequency.setValueAtTime(420, t0); bp.frequency.exponentialRampToValueAtTime(130, t0 + 2.3);
+      env(g, t0, .3, .55, 2.2); o.type = 'sawtooth'; o.frequency.setValueAtTime(92, t0); o.frequency.exponentialRampToValueAtTime(44, t0 + 2.3); lp.type = 'lowpass'; lp.frequency.value = 520; env(og, t0, .35, .3, 2.1);
+      lfo.frequency.value = 19; lg.gain.value = 40; lfo.connect(lg).connect(o.frequency);
+      src.connect(bp).connect(g).connect(mus.master); o.connect(lp).connect(og).connect(mus.master);
+      for (const s of [src, o, lfo]) { s.start(t0); s.stop(end); } } catch(e) {}
+  }
+  const dv = new THREE.Vector3(), dUp = new THREE.Vector3(0, 1, 0);
+  function dragonTick(t, dt){
+    if (!dragon.on) { dragon.next -= dt; if (dragon.next <= 0 && dragon.ready) startDragon(); else return; }
+    dragon.tau += dt; const tau = dragon.tau;
+    if (tau > 32) { dragon.on = false; dragon.g.visible = false; dragon.next = 10 + Math.random()*10; return; } // 32 s pass, then a 10-20 s gap
+    if (!dragon.roared && tau > 6) { dragon.roared = true; roar(); }
+    // head moves along its pass; the body follows the path the head has flown
+    const head = dragonHead(tau, rigZ), tr = dragon.trail, last = tr[tr.length - 1], step = Math.hypot(head.x - last.x, head.y - last.y, head.z - last.z);
+    if (step > .4) tr.push({ x: head.x, y: head.y, z: head.z, d: last.d + step });
+    const dHead = tr[tr.length - 1].d + (step > .4 ? 0 : step); while (tr.length > 2 && tr[1].d < dHead - DRAGON_L - 40) tr.shift();
+    const { P, S, U, F, B } = dragon, N = DRAGON_N;
+    for (let i = 0; i < N; i++) { const s = i/(N - 1)*DRAGON_L; if (i === 0) dv.copy(head); else trailAt(dHead - s, dv); B[i*3] = dv.x; B[i*3 + 1] = dv.y; B[i*3 + 2] = dv.z; }
+    // swimming wave: grows from nothing at the head to full size along the body, travelling toward the tail
+    const tmpF = new THREE.Vector3(), tmpS = new THREE.Vector3(), tmpU = new THREE.Vector3();
+    for (let i = 0; i < N; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1); tmpF.set(B[a*3] - B[b*3], B[a*3 + 1] - B[b*3 + 1], B[a*3 + 2] - B[b*3 + 2]).normalize();
+      tmpU.copy(dUp).addScaledVector(tmpF, -tmpF.dot(dUp)).normalize(); tmpS.crossVectors(tmpF, tmpU);
+      const s = i/(N - 1)*DRAGON_L, A = 6*THREE.MathUtils.smoothstep(s, 0, 45), ph = s*2*Math.PI/80 - t*3.4, lat = A*Math.sin(ph), ver = A*.45*Math.sin(ph + 1.3);
+      P[i*3] = B[i*3] + tmpS.x*lat + tmpU.x*ver; P[i*3 + 1] = B[i*3 + 1] + tmpS.y*lat + tmpU.y*ver; P[i*3 + 2] = B[i*3 + 2] + tmpS.z*lat + tmpU.z*ver;
+    }
+    for (let i = 0; i < N; i++) { // final frames along the waved spine: F forward (toward the head), U up, S to its right
+      const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1); tmpF.set(P[a*3] - P[b*3], P[a*3 + 1] - P[b*3 + 1], P[a*3 + 2] - P[b*3 + 2]).normalize();
+      tmpU.copy(dUp).addScaledVector(tmpF, -tmpF.dot(dUp)).normalize(); tmpS.crossVectors(tmpF, tmpU); tmpU.crossVectors(tmpS, tmpF);
+      F[i*3] = tmpF.x; F[i*3 + 1] = tmpF.y; F[i*3 + 2] = tmpF.z; S[i*3] = tmpS.x; S[i*3 + 1] = tmpS.y; S[i*3 + 2] = tmpS.z; U[i*3] = tmpU.x; U[i*3 + 1] = tmpU.y; U[i*3 + 2] = tmpU.z;
+    }
+    for (const pt of dragon.parts) { // bend the straight model onto the spine
+      const pa = pt.geo.attributes.position.array, na = pt.geo.attributes.normal.array, { rest, restN, seg, fr, dz } = pt, n = seg.length;
+      for (let i = 0; i < n; i++) {
+        const j = seg[i]*3, k = j + 3, f = fr[i], i3 = i*3, x = rest[i3], y = rest[i3 + 1], d = dz[i], nx = restN[i3], ny = restN[i3 + 1], nz = -restN[i3 + 2];
+        for (let c = 0; c < 3; c++) {
+          const p = P[j + c] + (P[k + c] - P[j + c])*f, sx = S[j + c] + (S[k + c] - S[j + c])*f, ux = U[j + c] + (U[k + c] - U[j + c])*f, fx = F[j + c] + (F[k + c] - F[j + c])*f;
+          pa[i3 + c] = p + sx*x + ux*y + fx*d; na[i3 + c] = sx*nx + ux*ny + fx*nz;
+        }
+      }
+      pt.geo.attributes.position.needsUpdate = true; pt.geo.attributes.normal.needsUpdate = true;
+    }
+    { // wings: place the shoulder on the spine, then flap (about one beat every 1.7 s, slow and heavy for a giant)
+      const f = WING_S/DRAGON_L*(N - 1), j = Math.floor(f)*3, w = f - Math.floor(f), L3 = (A, c) => A[j + c] + (A[j + 3 + c] - A[j + c])*w;
+      tmpS.set(L3(S, 0), L3(S, 1), L3(S, 2)).normalize(); tmpU.set(L3(U, 0), L3(U, 1), L3(U, 2)).normalize(); tmpF.set(L3(F, 0), L3(F, 1), L3(F, 2)).normalize();
+      wings.root.matrix.makeBasis(tmpS, tmpU, dv.copy(tmpF).negate()).setPosition(L3(P, 0) + tmpF.x*WING_S, L3(P, 1) + tmpF.y*WING_S, L3(P, 2) + tmpF.z*WING_S); wings.root.matrixWorldNeedsUpdate = true;
+      const ph = t*2*Math.PI/1.7, a = .55*Math.sin(ph) + .12, b = .45*Math.sin(ph - .9) + .05, W = wings.parts;
+      if (W.WingInR) { W.WingInR.rotation.z = a; W.WingOutR.rotation.z = b; W.WingInL.rotation.z = -a; W.WingOutL.rotation.z = -b; }
+    }
+    // the pearl floats ahead of the snout
+    pearl.position.set(P[0] + F[0]*34 + U[0]*(3 + Math.sin(t*2)*2), P[1] + F[1]*34 + U[1]*(3 + Math.sin(t*2)*2), P[2] + F[2]*34 + U[2]*(3 + Math.sin(t*2)*2));
+    pearl.position.addScaledVector(new THREE.Vector3(S[0], S[1], S[2]), Math.sin(t*1.3)*4);
+  }
   const meshes = new Map(), planes3 = new Map();
   let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
   const proj = (x, y, z) => { vtmp.copy(W3(x, y, rigZ - z*ZS)).project(camera); return { X: (vtmp.x + 1)/2*W, Y: (1 - vtmp.y)/2*H, s: 1, behind: vtmp.z > 1 }; };
@@ -831,6 +944,7 @@ function tvMain(){
     }
     for (const [o, g] of meshes) if (!seen.has(o)) { scene.remove(g); g.traverse(m => { if (m.isMesh && m.material !== stormM && m.material !== boltM) m.material.dispose?.(); }); meshes.delete(o); }
     musicTick(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
+    dragonTick(t, dt);
     // camera behind the group
     const ax = ps.length ? ps.reduce((a, p) => a + p.x, 0)/ps.length : Math.sin(t*.4)*.5, ay = ps.length ? ps.reduce((a, p) => a + p.y, 0)/ps.length : 0;
     // chase camera: close behind so the planes look big, backing off only as far as needed to keep every pilot in view
@@ -858,7 +972,7 @@ function tvMain(){
   }
 
   renderLobby(); startPeer(); requestAnimationFrame(frame);
-  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, three: { scene, renderer, sunDir, THREE, height, pathX } };
+  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, dragon, three: { scene, renderer, sunDir, THREE, height, pathX } };
 }
 
 /* ================= PHONE CONTROLLER ================= */

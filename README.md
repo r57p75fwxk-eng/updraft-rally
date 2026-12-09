@@ -1,6 +1,6 @@
 # Updraft Rally
 
-A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch KeevQuatch, the dancing forest giant, for a bonus. Modes: Hoop Rally, Hoop Hunt, Survival, Free Fly; Versus, Co-op or Solo; high scores saved on the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
+A family plane game for the TV: fly through hoops, dodge storm clouds, trees, radio towers and hills, and catch KeevQuatch, the dancing forest giant, for a bonus. In Sim Look, the Jade Sky Dragon (a giant winged dragon, about 205 m long) swoops past about every 45 seconds; it's scenery, so it never costs or scores points. Modes: Hoop Rally, Hoop Hunt, Survival, Free Fly; Versus, Co-op or Solo; high scores saved on the TV. Each player steers by tilting a phone (or a phone taped to a balance board).
 
 ## How to play
 1. On the laptop connected to the TV, open https://r57p75fwxk-eng.github.io/updraft-rally/ in Chrome (the launcher), pick Classic or Sim Look, then click **Full screen**.
