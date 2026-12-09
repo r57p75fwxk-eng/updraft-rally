@@ -709,28 +709,28 @@ function tvMain(){
   // realistic moss for KeevQuatch's shoulders: a soft damp cushion covered in hundreds of tiny tufts in mixed greens,
   // with a few stringy strands hanging over the edge (one InstancedMesh each, so it stays cheap)
   const mossTuftG = new THREE.IcosahedronGeometry(1, 0), mossStrandG = new THREE.ConeGeometry(1, 1, 5).rotateX(Math.PI).translate(0, -.5, 0);
-  const mossMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), mossBaseM = M(0x33491a, { roughness: 1, metalness: 0 });
-  const MOSS = [0x2f4a16, 0x3d5c1c, 0x4c6e22, 0x5f8028, 0x739432, 0x88a33c, 0x6a7a2a, 0x5a5a22];
+  const mossMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), mossBaseM = M(0x4f6a1e, { roughness: 1, metalness: 0 });
+  const MOSS = [0x5a7a1c, 0x6c8e20, 0x7fa226, 0x93b42e, 0xa6c33a, 0xb8d048, 0x8c9e28, 0x9aa832];   // yellow-green, at Walter's ask
   function mossPatch(sd){
     let seed = sd > 0 ? 77 : 31; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const g = new THREE.Group(), RX = .115, RY = .032, RZ = .105;
-    const base = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), mossBaseM); base.scale.set(RX, RY, RZ); g.add(base);
-    const N = 480, tufts = new THREE.InstancedMesh(mossTuftG, mossMat, N), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+    const g = new THREE.Group(), RX = .155, RY = .045, RZ = .14;
+    const base = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 8, 0, Math.PI*2, 0, Math.PI/2), mossBaseM);   /* top half only, so no flat plate shows underneath */ base.scale.set(RX, RY, RZ); g.add(base);
+    const N = 800, tufts = new THREE.InstancedMesh(mossTuftG, mossMat, N), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
     for (let i = 0; i < N; i++) {
       const a = rnd()*Math.PI*2, r = Math.sqrt(rnd())*.97, x = Math.cos(a)*r, z = Math.sin(a)*r, h = Math.sqrt(Math.max(0, 1 - r*r));
       const clump = .6 + .4*Math.sin(x*9 + sd)*Math.cos(z*11);          // lumpy cushion, not a smooth dome
-      const s = (.0045 + rnd()*.0085) * (1.2 - r*.5);
+      const s = (.0055 + rnd()*.0105) * (1.2 - r*.5);
       e.set(rnd()*3, rnd()*3, rnd()*3); q.setFromEuler(e);
       m4.compose(new THREE.Vector3(x*RX, h*RY*(.8 + .5*clump) + s*.4, z*RZ), q, new THREE.Vector3(s, s*(1.4 + rnd()), s)); tufts.setMatrixAt(i, m4);
       c.setHex(MOSS[Math.floor(rnd()*MOSS.length)]).multiplyScalar(.75 + .25*h + rnd()*.2); tufts.setColorAt(i, c);   // tips catch more light
     }
     tufts.castShadow = true; g.add(tufts);
-    const NS = 9, strands = new THREE.InstancedMesh(mossStrandG, mossMat, NS);
+    const NS = 14, strands = new THREE.InstancedMesh(mossStrandG, mossMat, NS);
     for (let i = 0; i < NS; i++) {
-      const a = (sd > 0 ? -.9 : Math.PI - .9) + rnd()*1.8, x = Math.cos(a)*RX*.95, z = Math.sin(a)*RZ*.95, len = .03 + rnd()*.05, w = .004 + rnd()*.004;
+      const a = (sd > 0 ? -.9 : Math.PI - .9) + rnd()*1.8, x = Math.cos(a)*RX*.95, z = Math.sin(a)*RZ*.95, len = .04 + rnd()*.07, w = .005 + rnd()*.005;
       e.set(Math.sin(a)*.25, 0, -Math.cos(a)*.25*sd*sd); q.setFromEuler(e);
       m4.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(w, len, w)); strands.setMatrixAt(i, m4);
-      c.setHex(MOSS[Math.floor(rnd()*4)]).multiplyScalar(.8); strands.setColorAt(i, c);
+      c.setHex(MOSS[Math.floor(rnd()*5)]).multiplyScalar(.8); strands.setColorAt(i, c);
     }
     g.add(strands); return g;
   }
@@ -741,18 +741,20 @@ function tvMain(){
     for (const sd of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .3, 8), dark); leg.position.set(sd*.12, .15, 0); k.add(leg); const foot = new THREE.Mesh(sphG, dark); foot.scale.set(.12, .05, .18); foot.position.set(sd*.13, .03, -.06); k.add(foot); ud['leg' + sd] = leg; ud['foot' + sd] = foot; }
     const body = new THREE.Mesh(shaggy(1, 3, .22, 1), fur); body.scale.set(.27, .3, .22); body.position.y = .52; body.castShadow = true; k.add(body);
     const belly = new THREE.Mesh(sphG, M(0xa77b55, { roughness: 1 })); belly.scale.set(.15, .19, .06); belly.position.set(0, .5, -.17); k.add(belly);
-    for (const sd of [-1, 1]) { const moss = mossPatch(sd); moss.position.set(sd*.18, .735, 0); k.add(moss); }
+    for (const sd of [-1, 1]) { const moss = mossPatch(sd); moss.position.set(sd*.18, .715, 0); moss.rotation.z = -sd*.25;   /* sits down on the shoulder, tipped to follow its slope */ k.add(moss); }
     const arms = [];
     for (const sd of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sd*.24, .7, 0); const arm = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .3, 4, 8), fur); arm.position.y = .17; piv.add(arm); const hand = new THREE.Mesh(sphG, dark); hand.scale.setScalar(.07); hand.position.y = .36; piv.add(hand); k.add(piv); arms.push(piv); }
     const head = new THREE.Group(); head.position.y = .92; k.add(head);
-    const skull = new THREE.Mesh(shaggy(1, 3, .2, 4), fur); skull.scale.setScalar(.15); skull.castShadow = true; head.add(skull);
+    const skullG = shaggy(1, 3, .2, 4), sp = skullG.attributes.position, sv = new THREE.Vector3();   // fur under the beanie is pressed flat so none pokes through
+    for (let i = 0; i < sp.count; i++) { sv.fromBufferAttribute(sp, i); if (sv.y > .25) { sv.setLength(Math.min(sv.length(), .88)); sp.setXYZ(i, sv.x, sv.y, sv.z); } } skullG.computeVertexNormals();
+    const skull = new THREE.Mesh(skullG, fur); skull.scale.setScalar(.15); skull.castShadow = true; head.add(skull);
     const face = new THREE.Mesh(sphG, skin); face.scale.set(.1, .09, .05); face.position.set(0, -.02, -.12); head.add(face);
     const pupils = [];
     for (const sd of [-1, 1]) { const ew = new THREE.Mesh(new THREE.SphereGeometry(sd < 0 ? .04 : .05, 16, 12), M(0xffffff, { roughness: .3 })); ew.position.set(sd*.05, .02, -.155); head.add(ew); const pu = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), M(0x111111)); head.add(pu); pupils.push([pu, ew, sd]); }
     const mouth = new THREE.Mesh(sphG, M(0x3a1a10)); mouth.scale.set(.05, .022, .02); mouth.position.set(0, -.06, -.16); head.add(mouth);
     const tongue = new THREE.Mesh(sphG, M(0xff6f8e, { roughness: .5 })); tongue.scale.set(.025, .04, .015); tongue.position.set(.01, -.09, -.17); head.add(tongue);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(.13, 20, 10, 0, Math.PI*2, 0, Math.PI/2), M(0x2ec4b6)); cap.position.y = .07; head.add(cap);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(.13, .012, 8, 30), M(0xffd23f)); band.rotation.x = Math.PI/2; band.position.y = .07; head.add(band);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(.142, 28, 12, 0, Math.PI*2, 0, Math.PI/2), M(0x2ec4b6)); cap.position.y = .065; head.add(cap);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(.142, .014, 10, 40), M(0xffd23f)); band.rotation.x = Math.PI/2; band.position.y = .065; head.add(band);
     const prop = new THREE.Group(); prop.position.y = .22; head.add(prop); const stem = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, .03), M(0xff5a4e)); stem.position.y = -.01; head.add(stem); stem.position.copy(prop.position).y -= .015;
     for (let i = 0; i < 2; i++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(.18, .006, .03), M(0xff5a4e)); bl.rotation.y = i*Math.PI/2; prop.add(bl); }
     const lab = labelSprite('KeevQuatch +50'); lab.position.y = 1.5; lab.scale.set(1.3, .16, 1); k.add(lab);
