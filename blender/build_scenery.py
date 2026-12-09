@@ -6,7 +6,8 @@ Builds the Sim Look world pieces from code and saves them in assets/world/:
   tree-lo.glb     - light pine for the forests         unit size: 18 tall, radius 5 (thousands are drawn)
   tower.glb       - steel lattice radio tower          unit size: 1.04 tall to the light, base 1 wide
   hill.glb        - grassy hill with a rock outcrop    unit size: radius 1, top 1.1
-  keevquatch.glb  - KeevQuatch, the dancing forest giant (1 tall, faces -Z in the game), with cartoon mouth foam
+  keevquatch.glb  - KeevQuatch, the dancing forest giant (1 tall, faces -Z in the game)
+  storm.png       - thunderstorm cell (volumetric render) + storm-flash.png lit by lightning, shown as sprites
   sky.jpg         - 360 degree sky panorama (Blender's physical sky, golden-hour sun)
   cloud1-3.png    - fluffy volumetric clouds rendered with Cycles, used as sky sprites
 
@@ -225,7 +226,7 @@ def build_keevquatch():
     col('Fur', 0x7a5236, .25, 14); col('FurDark', 0x4d3220, .2, 14); col('Belly', 0xa77b55, .15, 10); col('Skin', 0xd2aa82, .08, 8)
     col('Moss', 0x6a9b3c, .3, 12); col('EyeWhite', 0xfbfbf6, .01, 1); col('Pupil', 0x111111, 0, 1); col('Mouth', 0x3a1a10, .05, 1)
     col('Tongue', 0xff6f8e, .05, 4); col('Teal', 0x2ec4b6, .05, 6); col('Gold', 0xffd23f, .05, 4); col('PropRed', 0xff5a4e, .03, 2)
-    col('Foam', 0xffffff, .03, 20); col('FoamShade', 0xe7f3ff, .05, 20); col('Nail', 0xe8dcc0, .05, 6)
+    col('Nail', 0xe8dcc0, .05, 6)
     root = bpy.data.objects.new('Keev', None); bpy.context.collection.objects.link(root)
     obs = []
     # legs and big feet with toes (positions match the game's dance rig)
@@ -274,20 +275,6 @@ def build_keevquatch():
         pu = part(B, 'Pupil' + tag, hp + T(sd * .05, .02, -.2), head); obs.append(pu)
     B = Builder(); blob(B, hp + T(.01, -.09, -.17), (.025, .015, .04), 'Tongue', seg=12)
     tg = part(B, 'Tongue', hp + T(.01, -.09, -.17), head); obs.append(tg)
-    # cartoon foam: a frothy ring of bubbles round the mouth, plus drips that the game bobs and drops
-    B = Builder(); rng = random.Random(7); fc = hp + T(0, -.065, -.165)
-    for k in range(26):
-        a = 2 * math.pi * k / 26 + rng.uniform(-.1, .1)
-        p = fc + V((math.cos(a) * .062, rng.uniform(-.012, .012), math.sin(a) * .03)) + V((0, 0, -.012 if math.sin(a) < 0 else 0))
-        s = rng.uniform(.013, .025); blob(B, p, (s, s, s), 'Foam' if rng.random() < .7 else 'FoamShade', seg=8)
-    for sd in (-1, 1):   # puffy corners
-        for k in range(4):
-            s = rng.uniform(.015, .024); blob(B, fc + V((sd * (.065 + rng.uniform(0, .02)), rng.uniform(-.01, .01), rng.uniform(-.03, .0))), (s, s, s), 'Foam', seg=8)
-    foam = part(B, 'Foam', fc, head); obs.append(foam)
-    for k, (dx, dz) in enumerate(((-.04, -.05), (.02, -.055), (.055, -.045))):
-        B = Builder(); p = fc + V((dx, -.005, dz)); s = .014 - k * .002
-        blob(B, p, (s, s, s * 1.3), 'Foam', seg=8); blob(B, p + V((0, 0, -s * 1.4)), (s * .6, s * .6, s * .8), 'Foam', seg=8)
-        d = part(B, f'Drip{k}', p, head); obs.append(d)
     B = Builder()
     for i in range(2):
         a = i * math.pi / 2; d = V((math.cos(a), math.sin(a), 0))
@@ -324,7 +311,7 @@ def build_clouds(n=3):
     for k in range(1, n + 1):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 48
-        sc.cycles.volume_bounces = 2; sc.render.film_transparent = True
+        sc.cycles.volume_bounces = 1; sc.render.film_transparent = True
         sc.render.resolution_x, sc.render.resolution_y = 512, 288
         w = bpy.data.worlds.new('W'); sc.world = w; w.use_nodes = True
         w.node_tree.nodes['Background'].inputs[0].default_value = (.55, .68, .95, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.3
@@ -378,41 +365,85 @@ def build_hoop():
     export('hoop.glb', [ring, bands])
 
 # ---------------------------------------------------------------- storm cloud
-def build_storm():
-    """Dark thunderhead about 2 wide (the game scales it to the storm size), with a lightning bolt and rain streaks."""
-    reset()
-    col('StormTop', 0x8f8aa8, .18, 3); col('StormMid', 0x5d5878, .18, 3); col('StormBase', 0x48435f, .15, 3)
-    bp.mat('GlowBolt', srgb(0xffd23a), 0, .4, emit=srgb(0xffd84d)); bp.mat('GlowRain', srgb(0x9fb4d8), 0, .3, alpha=.4)
-    rng = random.Random(3); obs = []
-    bm = bmesh.new()
-    puffs = [(-.75, 0, .05, .5), (-.3, .1, .2, .62), (.25, -.05, .25, .68), (.75, .05, .08, .5), (0, .1, -.12, .55),
-             (-.45, -.25, -.05, .45), (.45, .25, -.02, .45), (.05, -.2, .5, .45), (-.25, .15, .55, .38), (.95, -.1, -.1, .35), (-1.0, .1, -.15, .33)]
-    for x, y, z, r in puffs:
-        g = bmesh.ops.create_icosphere(bm, subdivisions=3, radius=r)['verts']
-        for v in g:
-            p = v.co.copy(); n = p.normalized()
-            k = 1 + .14 * noise.noise(p * 3.2 + V((x * 5, y, z))) + .06 * noise.noise(p * 9)
-            v.co = V((x, y, z)) + V((p.x, p.y, p.z * (.8 if p.z < 0 else 1.0))) * k
-    me = bpy.data.meshes.new('Storm'); bm.to_mesh(me); bm.free()
-    for m in ('StormTop', 'StormMid', 'StormBase'): me.materials.append(bp.MATS[m])
-    cloud = bpy.data.objects.new('Storm', me); bpy.context.collection.objects.link(cloud)
-    for poly in me.polygons:
-        z = poly.center.z + .08 * noise.noise(poly.center * 4)
-        poly.material_index = 0 if z > .35 else 1 if z > -.1 else 2; poly.use_smooth = True
-    obs.append(cloud)
-    # zig-zag lightning bolt (origin at the cloud centre so the game can show and hide it)
-    B = Builder(); pts = [V((.05, 0, -.4)), V((-.12, 0, -.75)), V((.08, 0, -.8)), V((-.1, 0, -1.15)), V((.1, 0, -1.2)), V((-.05, 0, -1.6))]
-    for a, b in zip(pts, pts[1:]): bp.strut(B, a, b, .035, 'GlowBolt', seg=6, flat=.45)
-    bolt = B.to_object('Bolt', origin=V((0, 0, 0)), sharp=1.2)
-    # rain streaks (the game slides them down)
-    B = Builder()
-    for k in range(70):
-        x, y = rng.uniform(-.95, .95), rng.uniform(-.4, .4); z = rng.uniform(-1.15, -.45)
-        bp.strut(B, V((x, y, z)), V((x + .03, y, z - .22)), .006, 'GlowRain', seg=4)
-    rain = B.to_object('Rain', origin=V((0, 0, 0)), sharp=1.2)
-    for o in obs: paint(o, 3)
-    bake(obs, dist=.4, floor=.45, samples=32)
-    export('storm.glb', obs + [bolt, rain])
+def build_storm(size=448, samples=40, frames=(False, True)):
+    """Realistic thunderstorm cell rendered as a true volume with Cycles, for the game to show as a camera-facing sprite.
+    storm.png       - dark, flat-based cumulonimbus with a billowing top and grey rain shafts hanging underneath
+    storm-flash.png - the same cloud lit from inside by lightning, with a forked bolt dropping out of the base
+    Picture frame: 3.4 x 3.4 (cloud units), centred .12 below the cloud's middle (base at -.45, top about 1.4, rain to -1.6); the game scales it to the storm size."""
+    for flash in frames:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = samples
+        sc.cycles.volume_bounces = 1; sc.cycles.max_bounces = 4; sc.cycles.volume_step_rate = 2.0
+        sc.cycles.use_denoising = True; sc.render.film_transparent = True
+        sc.render.resolution_x = sc.render.resolution_y = size
+        w = bpy.data.worlds.new('W'); sc.world = w; w.use_nodes = True    # dim stormy sky light, cool grey-blue
+        w.node_tree.nodes['Background'].inputs[0].default_value = (.36, .42, .55, 1); w.node_tree.nodes['Background'].inputs[1].default_value = .55
+        rng = random.Random(5)
+        def vol_mat(name, colour, dens, scale, stretch=(1, 1, 1), base=None, fade=None, rough=.6, aniso=.2, lo=.38, hi=.7, edge=.45):
+            """Principled Volume: density = noise x soft spherical falloff, cut flat at the cloud base, fading out at the bottom for rain."""
+            mt = bpy.data.materials.new(name); mt.use_nodes = True; nt = mt.node_tree; L = nt.links.new
+            nt.nodes.remove(nt.nodes['Principled BSDF'])
+            vol = nt.nodes.new('ShaderNodeVolumePrincipled'); vol.inputs['Color'].default_value = (*colour, 1); vol.inputs['Anisotropy'].default_value = aniso
+            tc = nt.nodes.new('ShaderNodeTexCoord'); geo = nt.nodes.new('ShaderNodeNewGeometry')
+            mp = nt.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = stretch; L(geo.outputs['Position'], mp.inputs['Vector'])
+            tex = nt.nodes.new('ShaderNodeTexNoise'); tex.inputs['Scale'].default_value = scale; tex.inputs['Detail'].default_value = 10
+            tex.noise_dimensions = '4D'; tex.inputs['Roughness'].default_value = rough; tex.inputs['W'].default_value = rng.uniform(0, 50); L(mp.outputs[0], tex.inputs['Vector'])
+            ramp = nt.nodes.new('ShaderNodeValToRGB'); ramp.color_ramp.elements[0].position = lo; ramp.color_ramp.elements[1].position = hi; L(tex.outputs['Fac'], ramp.inputs[0])
+            grad = nt.nodes.new('ShaderNodeTexGradient'); grad.gradient_type = 'SPHERICAL'; L(tc.outputs['Object'], grad.inputs['Vector'])
+            soft = nt.nodes.new('ShaderNodeMath'); soft.operation = 'POWER'; soft.inputs[1].default_value = edge; L(grad.outputs['Fac'], soft.inputs[0])
+            out = nt.nodes.new('ShaderNodeMath'); out.operation = 'MULTIPLY'; L(ramp.outputs[0], out.inputs[0]); L(soft.outputs[0], out.inputs[1])
+            sep = nt.nodes.new('ShaderNodeSeparateXYZ'); L(geo.outputs['Position'], sep.inputs[0])
+            for rng_from in (base, fade):    # height cut-offs: (z0, z1) -> 0 below z0, 1 above z1 (or the reverse for fade)
+                if not rng_from: continue
+                mr = nt.nodes.new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value, mr.inputs['From Max'].default_value = rng_from; L(sep.outputs['Z'], mr.inputs['Value'])
+                m2 = nt.nodes.new('ShaderNodeMath'); m2.operation = 'MULTIPLY'; L(out.outputs[0], m2.inputs[0]); L(mr.outputs[0], m2.inputs[1]); out = m2
+            mul = nt.nodes.new('ShaderNodeMath'); mul.operation = 'MULTIPLY'; mul.inputs[1].default_value = dens; L(out.outputs[0], mul.inputs[0])
+            L(mul.outputs[0], vol.inputs['Density']); L(vol.outputs[0], nt.nodes['Material Output'].inputs['Volume'])
+            return mt
+        # the cloud body: a wide flat-bottomed base (z=-.45) under a tall cauliflower tower that leans a little and spreads at the top
+        body = vol_mat('StormBody', (.9, .91, .95), 60, 2.2, base=(-.47, -.38), lo=.42, hi=.58, edge=.3)
+        puffs = [(-.95, .0, -.2, .45), (-.55, .1, -.15, .55), (-.1, -.05, -.1, .62), (.4, .05, -.15, .55), (.85, -.05, -.22, .45),
+                 (-.35, .0, .25, .5), (.2, .05, .3, .55), (-.05, .0, .65, .45), (.3, -.05, .75, .38), (-.4, .05, .62, .34),
+                 (.05, .0, 1.0, .33), (-.6, .0, .95, .22), (.6, .0, .98, .24), (1.2, .1, -.3, .3), (-1.25, -.1, -.3, .28)]
+        for x, y, z, r in puffs:
+            r *= rng.uniform(.95, 1.08)
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=1, location=(x, y, z))
+            o = bpy.context.object; o.scale = (r * 1.15, r, r * .95); o.data.materials.append(body)
+        # rain shafts: streaky grey veils hanging from the base, thinning out towards the ground
+        rain = vol_mat('Rain', (.6, .64, .72), 7, 1.4, stretch=(9, 9, .35), base=None, fade=(-1.55, -.55), rough=.5, aniso=0)
+        for x, wdt in ((-.55, .45), (.25, .55), (.85, .3)):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=1, depth=1, location=(x, 0, -1.0))
+            o = bpy.context.object; o.scale = (wdt, .35, 1.1); o.rotation_euler = (0, math.radians(-6), 0); o.data.materials.append(rain)
+        # sunlight from high behind-left, matching the game's warm sun; dim so the base stays dark
+        sun = bpy.data.objects.new('Sun', bpy.data.lights.new('Sun', 'SUN')); sun.data.energy = 4.5; sun.data.color = (1, .9, .8)
+        sun.rotation_euler = (math.radians(40), 0, math.radians(200)); sc.collection.objects.link(sun)
+        if flash:
+            # lightning: a glow inside the cloud plus a forked bolt from the base
+            for (lx, lz, e) in ((.1, -.2, 2000), (-.35, .35, 900)):
+                pl = bpy.data.objects.new('Flash', bpy.data.lights.new('Flash', 'POINT')); pl.data.energy = e; pl.data.color = (.85, .9, 1)
+                pl.data.shadow_soft_size = .3; pl.location = (lx, -.45, lz); sc.collection.objects.link(pl)
+            bm = bpy.data.materials.new('Bolt'); bm.use_nodes = True; nt = bm.node_tree; nt.nodes.remove(nt.nodes['Principled BSDF'])
+            em = nt.nodes.new('ShaderNodeEmission'); em.inputs['Color'].default_value = (.85, .9, 1, 1); em.inputs['Strength'].default_value = 40
+            nt.links.new(em.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
+            r2 = random.Random(9)
+            def fork(p, n, step, wid):
+                pts = [p]
+                for i in range(n):
+                    p = p + V((r2.uniform(-1.4, 1.4) * step, 0, -step * r2.uniform(.5, 1.5))); pts.append(p)
+                for a, b in zip(pts, pts[1:]):
+                    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=wid, depth=(b - a).length, location=(a + b) / 2)
+                    c = bpy.context.object; c.rotation_mode = 'QUATERNION'; c.rotation_quaternion = (b - a).to_track_quat('Z', 'Y'); c.data.materials.append(bm)
+                return pts
+            main = fork(V((.12, -.4, -.4)), 14, .085, .012)
+            fork(main[4], 6, .07, .007); fork(main[8], 5, .06, .006)
+        cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam')); sc.collection.objects.link(cam); sc.camera = cam
+        cam.data.type = 'ORTHO'; cam.data.ortho_scale = 3.4; cam.location = (0, -10, -.12 + 10 * math.tan(math.radians(6)))
+        cam.rotation_euler = (math.radians(84), 0, 0)     # slightly from above, like the chase camera
+        sc.view_settings.view_transform = 'AgX'
+        sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'
+        os.makedirs(OUT, exist_ok=True); fn = 'storm-flash.png' if flash else 'storm.png'
+        sc.render.filepath = os.path.join(OUT, fn); bpy.ops.render.render(write_still=True)
+        print(fn, 'done')
 
 # ---------------------------------------------------------------- seamless surface textures (ground detail + water ripples)
 def periodic_noise(nt, uv, scale, detail=6, rough=.55, ntype='FBM', distortion=0.0, seed=0.0):

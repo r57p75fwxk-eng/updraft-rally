@@ -673,8 +673,9 @@ function tvMain(){
     if (o.k === 'ring' && worldTpl.hoop) { // Blender-built gold hoop, scaled to the hoop size; its own material so it can light up green/orange
       const h = worldTpl.hoop.clone(true), ring = h.getObjectByName('Ring'); h.scale.setScalar(o.r*XS); g.add(h);
       ring.material = ring.material.clone(); Object.assign(ring.material, { emissive: new THREE.Color(0xff9a00), emissiveIntensity: .45 }); g.userData.m = ring; }
-    else if (o.k === 'storm' && worldTpl.storm) { // Blender-built thunderhead with lightning bolt and rain
-      const c = worldTpl.storm.clone(true); c.scale.setScalar(o.r*XS); g.add(c); g.userData.bolt = c.getObjectByName('Bolt'); g.userData.rain = c.getObjectByName('Rain'); }
+    else if (o.k === 'storm' && stormMats.ready) { // thunderstorm cell rendered as a real volume in Blender, shown as a camera-facing picture
+      const s = o.r*XS*3.4, cloud = new THREE.Sprite(stormMats.cloud), flash = new THREE.Sprite(stormMats.flash);
+      for (const sp of [cloud, flash]) { sp.scale.set(s, s, 1); sp.position.y = -.12*o.r*XS; g.add(sp); } flash.renderOrder = 1; g.userData.bolt = flash; }
     else if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
     else if (o.k === 'storm') { for (const [x,y,z,r] of [[-.5,.1,0,.6],[0,-.1,.2,.75],[.55,.05,-.1,.55],[.1,.35,0,.5],[-.2,-.3,-.2,.45]]) { const s = new THREE.Mesh(sphG, stormM); s.position.set(x*o.r*XS*1.2, y*o.r*XS, z*o.r*XS); s.scale.setScalar(r*o.r*XS); g.add(s); }
       const bolt = new THREE.Group(); for (const [x,y,a] of [[0,-.6,.3],[-.1,-.95,-.3],[.05,-1.3,.3]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.08, .45, .08), boltM); b.position.set(x*o.r*XS, y*o.r*XS, 0); b.rotation.z = a; b.scale.setScalar(o.r*XS); bolt.add(b); } g.add(bolt); g.userData.bolt = bolt; }
@@ -689,13 +690,12 @@ function tvMain(){
     scene.add(g); return g;
   }
   function makeKeevanBlender(root){
-    // KeevQuatch built in Blender: same rig and moves as below (node names match), plus cartoon foam at the mouth
+    // KeevQuatch built in Blender: same rig and moves as below (node names match)
     const m = worldTpl.keevquatch.clone(true), k = m.getObjectByName('Keev'), ud = root.userData, by = n => m.getObjectByName(n);
     for (const [sd, s] of [[-1, 'L'], [1, 'R']]) { ud['leg' + sd] = by('Leg' + s); ud['foot' + sd] = by('Foot' + s); }
     const pupils = [[by('PupilL'), by('EyeL'), -1], [by('PupilR'), by('EyeR'), 1]];
-    const drips = [0, 1, 2].map(i => { const d = by('Drip' + i); d.userData.y0 = d.position.y; return d; });
     const lab = labelSprite('KeevQuatch +50'); lab.position.y = 1.5; lab.scale.set(1.3, .16, 1); k.add(lab);
-    Object.assign(ud, { k, arms: [by('ArmL'), by('ArmR')], head: by('Head'), pupils, tongue: by('Tongue'), prop: by('Prop'), lab, foam: by('Foam'), drips, pz: .035 });
+    Object.assign(ud, { k, arms: [by('ArmL'), by('ArmR')], head: by('Head'), pupils, tongue: by('Tongue'), prop: by('Prop'), lab, pz: .035 });
     return m;
   }
   function makeKeevan(root){
@@ -725,11 +725,15 @@ function tvMain(){
   }
   // Blender-built scenery (assets/world/*.glb from blender/build_scenery.py). Until each loads, the simple shapes above stand in.
   const worldTpl = {};
-  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch', 'hoop', 'storm']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
+  // storm clouds: assets/world/storm.png + storm-flash.png (volumetric Cycles renders from build_scenery.py); simple shapes stand in until both load
+  const stormMats = { ready: false }; let stormLoaded = 0;
+  for (const [key, file] of [['cloud', 'storm.png'], ['flash', 'storm-flash.png']]) {
+    stormMats[key] = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: true });
+    new THREE.TextureLoader().load('assets/world/' + file, tx => { tx.colorSpace = THREE.SRGBColorSpace; stormMats[key].map = tx; stormMats[key].needsUpdate = true; if (++stormLoaded === 2) stormMats.ready = true; }, undefined, e => console.warn('storm picture failed to load', file, e)); }
+  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'keevquatch', 'hoop']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
     gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = n !== 'tree-lo'; o.receiveShadow = true; } });
     worldTpl[n] = gl.scene;
     if (n === 'hoop') gl.scene.traverse(o => { if (o.isMesh) Object.assign(o.material, { envMap, envMapIntensity: 1.1 }); });
-    if (n === 'storm') gl.scene.traverse(o => { if (o.isMesh && o.name === 'Rain') { Object.assign(o.material, { transparent: true, opacity: .35, depthWrite: false }); o.castShadow = false; } if (o.isMesh && o.name === 'Bolt') o.castShadow = false; if (o.isMesh && o.name.startsWith('Storm')) { o.material = o.material.clone(); Object.assign(o.material, { emissive: new THREE.Color(0x3a3456), roughness: 1 }); } });
     if (n === 'tree-lo') { let geo = null; gl.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); for (const ch of chunks) { ch.trees.geometry = geo; ch.trees.material = mat; } }
   }, undefined, e => console.warn('scenery model failed to load', n, e));
@@ -765,7 +769,7 @@ function tvMain(){
       if (o.z > 105) continue;
       let g = meshes.get(o); if (!g) { g = makeObj(o); meshes.set(o, g); } seen.add(o);
       const Zw = rigZ - o.z*ZS, yaw = yawAt(Zw);
-      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') { g.userData.bolt.visible = Math.sin(t*9 + o.x*5) > .6; if (g.userData.rain) g.userData.rain.position.y = -((t*1.6 + o.x) % 1)*.25; } }
+      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') { const ph = (t*.75 + o.x*3 + 9) % 1; g.userData.bolt.visible = ph < .05 || (ph > .09 && ph < .12); /* quick double flicker, like real lightning */ } }
       else {
         const wx = pathX(Zw) + o.x*XS, base = height(wx, Zw) - 2, top = altS(Zw) + o.top*YS, h = Math.max(4, top - base), hw = o.w/2*XS;
         g.position.set(wx, base, Zw); g.rotation.y = yaw + (o.k === 'moss' ? Math.PI : 0);
@@ -782,7 +786,6 @@ function tvMain(){
           u.head.rotation.z = d.head; u.prop.rotation.y += dt*25; u.tongue.position.y = -.09 + Math.sin(t*8)*.01;
           for (const [pu, ew, sd] of u.pupils) { const a = t*(sd < 0 ? 6 : -8), r = (sd < 0 ? .04 : .05)*.45; pu.position.set(ew.position.x + Math.cos(a)*r, ew.position.y + Math.sin(a)*r, ew.position.z - (u.pz || .03)); }
           u.lab.visible = o.z > 0 && o.z < 70;
-          if (u.foam) { u.foam.scale.setScalar(1 + .12*Math.sin(t*9) + .06*Math.sin(t*23)); u.drips.forEach((d, i) => { const f = (t*.7 + i/3) % 1; d.position.y = d.userData.y0 - f*.14; d.scale.setScalar(1 - f*.6); }); }
         }
       }
     }
