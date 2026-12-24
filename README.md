@@ -32,9 +32,31 @@ The planes are original models built in Blender from a Python script, `blender/b
 ```
 (Change `4.5` to the Blender version you installed.) You can also open a `.glb` in Blender with File > Import > glTF 2.0 to look at or edit a plane by hand, then File > Export > glTF 2.0 (.glb) back to the same name. Keep the material named `Trim` (it gets the pilot colour) and objects whose names start with `Spin` (they spin: `SpinRotor` around the up axis, `SpinTail` sideways, others nose-to-tail). The build script also bakes ambient-occlusion shading (soft shadows in corners and under wings) into each model's vertex colours with Cycles, and seats a pilot in each small cockpit.
 
+## Graphics (Sim Look)
+Press **G** on the TV keyboard to change picture quality: Auto (the default), Low, Medium, High or Ultra. Auto measures the frame rate and steps the quality up or down until the game runs smoothly. The choice is remembered on that computer.
+
+`sim-gfx.js` holds the drawing code: ground, forest, water, haze, moving cloud shadows, aircraft finishes, fur, dragon scales and the quality levels. The game rules stay in `sim.html`. The glow uses three.js post-processing (0.170, MIT, in `lib/postprocessing/` and `lib/shaders/`).
+
+The aircraft each have a surface picture (`assets/planes/<id>-skin.webp`, panel joints, rivets and grime) and a relief map (`<id>-normal.webp`), both baked by `blender/build_planes.py`.
+
 ## Scenery (Sim Look)
-The gold hoops, storm clouds (with lightning and rain), trees, radio towers, hills, KeevQuatch (with cartoon foam at the mouth), the sky panorama, the clouds, the far snowy mountain range and the ground and lake surface textures (seamless, baked from Blender noise) are also built in Blender, by `blender/build_scenery.py`, into `assets/world/`. Colours are painted into vertex colours and shaded with ambient occlusion baked in Cycles; the sky is Blender's physical sky rendered as a 360° picture, and the clouds are Cycles volumes. KeevQuatch keeps the same rig and dance moves (node names `LegL`, `ArmR`, `Head`, `PupilL`… match the game). Rebuild from the repo folder in PowerShell 7:
+Hoops, radio towers, hills and the first loading trees come from `blender/build_scenery.py`. KeevQuatch is built in code (`makeKeevan` in `sim.html`). The rest of the scenery has one script per piece, all writing to `assets/world/`:
+
+| Script | Makes |
+|---|---|
+| `blender/make_sky.py` | `sky-day.webp`, from a photographed sky |
+| `blender/make_ground.py` | `ground-*.webp`, from photo-scanned ground and rock |
+| `blender/build_forest.py` | `forest.webp`, `giant-fir.webp`: scanned firs rendered in Blender in the game's own light |
+| `blender/build_mountains.py` | `mountains-lit.*`: eroded snowy range with sunlight and shadows baked in |
+| `blender/render_clouds.cpp`, then `blender/pack_clouds.py` | `storm1*.webp`, `storm2*.webp`: thunderstorms and their lightning |
+| `blender/make_scales.py` | `scales*.webp`: dragon hide |
+
+The usage line is at the top of each script. You only need these to rebuild the pictures; playing the game needs none of them. To rebuild the hoops, from the repo folder in PowerShell 7:
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\build_scenery.py -- hoop
 ```
-& "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" -b -P blender\build_scenery.py
-```
+Older pictures (`sky.jpg`, `cloud1-3.png`, `storm.png`, `storm-flash.png`, `mountains.glb`, `tree-lo.glb`, `ground-detail.jpg`, `ground-normal.jpg`) are still in the folder but the game no longer loads them.
+
+Photo scans are from [Poly Haven](https://polyhaven.com) and are CC0 (free for any use): Kloofendal 48d Partly Cloudy (Pure Sky), Rocky Terrain 02, Aerial Grass Rock, Aerial Rocks 02, Rock Boulder Dry, Sparse Grass, Fir Tree 01 and Fir Sapling Medium.
+
 The seaplane and jetliner are the "heavy" craft: bigger, with momentum (they take a moment to start moving and to stop) and slow climbs.

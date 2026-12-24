@@ -146,8 +146,8 @@ select option{color:#000}
 <script src="qrcode.js"></script>
 <script type="module">
 import * as THREE from 'three';
-import { Sky } from './lib/Sky.js';
 import { GLTFLoader } from './lib/loaders/GLTFLoader.js';
+import * as GFX from './sim-gfx.js';
 {
 const Q = new URLSearchParams(location.search);
 const PREFIX = 'updraft-rally-v1-';
@@ -173,7 +173,10 @@ const PLANES = [
   {id:'f117',       name:'F-117 stealth', note:'steady glider', span:10.2, rx:4.2, ry:4,  climb:4,   sink:5,   bank:.7,  roll:3.5, pitch:.1,  yaw:.05},
   {id:'v22',        name:'V-22 tiltrotor', note:'rotors tilt', span:14.5, rx:4,   ry:4.6, climb:2.6, sink:3,   bank:.45, roll:3,   pitch:.07, yaw:.04, tilt:true},
   {id:'b29',        name:'B-29 bomber',   note:'4 props, like Doc', span:19.5, rx:2.6, ry:2.4, climb:.85, sink:1.4, bank:.42, roll:1.1, pitch:.05, yaw:.04, heavy:true},
-  {id:'b2',         name:'B-2 stealth',   note:'flying wing', span:21, rx:2.8, ry:2.5, climb:1,   sink:1.6, bank:.38, roll:1.4, pitch:.04, yaw:0, heavy:true}];
+  {id:'b2',         name:'B-2 stealth',   note:'flying wing', span:21, rx:2.8, ry:2.5, climb:1,   sink:1.6, bank:.38, roll:1.4, pitch:.04, yaw:0, heavy:true},
+  // the Jade Sky Dragon, shrunk to craft size: wingspan 15 m, about 19 m nose to tail. Its body bends onto the path its head has flown,
+  // so the tail swings through every turn. dragon = no .glb in assets/planes (it reuses assets/world/dragon*.glb); cam = chase camera stays at least this far back so the tail fits
+  {id:'dragon',     name:'Jade dragon',   note:'flaps, tail follows', span:15, rx:4.4, ry:4.2, climb:3, sink:4, bank:.8, roll:3.2, pitch:.12, yaw:.08, dragon:true, cam:23}];
 const planeOf = id => PLANES.find(q => q.id === id) || PLANES[0];
 const planeOk = id => PLANES.some(q => q.id === id) ? id : 'trainer', planeName = id => planeOf(id).name;
 const peerOpts = () => { const h = Q.get('peerhost'); return h ? {host:h.split(':')[0], port:+(h.split(':')[1]||9000), path:'/', secure:false} : {}; };
@@ -563,26 +566,32 @@ function tvMain(){
   /* --- 3D world (Sim Look) --- */
   const XS = 16, YS = 14, ZS = 7;
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(1.5, devicePixelRatio || 1));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.75;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .82;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.className = 'gl'; document.body.insertBefore(renderer.domElement, cv);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(58, 1, 1, 9000);
-  function size3d(){ renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
-  const ro3 = new ResizeObserver(size3d); ro3.observe(document.body); size3d();
-  const sky3 = new Sky(); sky3.scale.setScalar(10000); scene.add(sky3);
-  const su = sky3.material.uniforms; su.turbidity.value = 6; su.rayleigh.value = 1.6; su.mieCoefficient.value = .006; su.mieDirectionalG.value = .86;
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(82), THREE.MathUtils.degToRad(200)); su.sunPosition.value.copy(sunDir);
-  scene.fog = new THREE.FogExp2(0xc8c2b9, 0.00028);
-  // Blender-rendered sky panorama (assets/world/sky.jpg, blender/build_scenery.py). The sun sits at the middle of the
-  // picture, so the panorama is turned to put it at the game's sun direction. The shader sky above shows until it loads.
-  new THREE.TextureLoader().load('assets/world/sky.jpg', tx => { tx.mapping = THREE.EquirectangularReflectionMapping; tx.colorSpace = THREE.SRGBColorSpace;
-    scene.background = tx; scene.backgroundRotation.set(0, Math.atan2(-sunDir.z, sunDir.x), 0); scene.backgroundIntensity = 1.25; sky3.visible = false;
-    // reflections on the lake: the same panorama, turned the same way
-    const ref = pmrem.fromEquirectangular(tx).texture; Object.assign(water.material, { envMap: ref, envMapIntensity: 1.2, envMapRotation: new THREE.Euler(0, Math.atan2(-sunDir.z, sunDir.x), 0) }); water.material.needsUpdate = true; });
-  scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x5a6a42, 1.3));
-  const sunL = new THREE.DirectionalLight(0xffd2a1, 3.2); sunL.castShadow = true; sunL.shadow.mapSize.set(2048, 2048);
-  Object.assign(sunL.shadow.camera, { left:-150, right:150, top:150, bottom:-150, near:10, far:1400 }); sunL.shadow.bias = -0.0004; scene.add(sunL, sunL.target);
+  const pipe = GFX.makePipeline(renderer, scene, camera);
+  /* Picture quality. "Auto" starts at High and steps down (or back up) by itself so the game stays smooth on any graphics card.
+     Press G on the TV to pick a level by hand; the choice is remembered (ur-tv-gfx). */
+  const gfx = { pick: store.get('ur-tv-gfx') || 'auto', lv: 2, ft: 0, n: 0, hold: 0, cap: 3, good: 0, tried: null, done: false };
+  function setLevel(lv){ gfx.lv = lv; gfx.hold = 3; gfx.good = 0; const L = GFX.LEVELS[lv]; pipe.post = L.post; sunL.shadow.mapSize.set(L.shadow, L.shadow); if (sunL.shadow.map) { sunL.shadow.map.dispose(); sunL.shadow.map = null; } for (const c of chunks) c.trees.geometry.instanceCount = Math.floor(c.nTrees*L.trees); size3d(); }
+  function autoQuality(ms){ // called once a frame with the time since the last one
+    if (gfx.pick !== 'auto' || gfx.done || document.hidden || ms > 250) return; if ((gfx.hold -= ms/1000) > 0) { gfx.ft = 0; gfx.n = 0; return; }
+    gfx.ft += ms; if (++gfx.n < 90) return; const avg = gfx.ft/gfx.n; gfx.ft = gfx.n = 0;                             // judge on the average of 90 frames
+    if (gfx.tried) { const t = gfx.tried; gfx.tried = null; if (avg > t.avg*.9) { gfx.done = true; setLevel(t.lv); return; } }   // the lighter setting made no difference, so the screen (say a 30 Hz TV) sets the pace, not the graphics: go back and stay
+    if (avg > 24 && gfx.lv > 0) { gfx.tried = { avg, lv: gfx.lv }; gfx.cap = gfx.lv - 1; setLevel(gfx.lv - 1); }        // under about 42 pictures a second: one step lighter, and never climb back to the level that struggled
+    else if (avg < 17.5 && gfx.lv < gfx.cap) { if (++gfx.good > 7) setLevel(gfx.lv + 1); } else gfx.good = 0; }
+  addEventListener('keydown', e => { if (e.code !== 'KeyG' || ['INPUT','SELECT'].includes(document.activeElement.tagName)) return;
+    const o = ['auto', '0', '1', '2', '3']; gfx.pick = o[(o.indexOf(gfx.pick) + 1) % 5]; store.set('ur-tv-gfx', gfx.pick); gfx.cap = 3; gfx.tried = null; gfx.done = false; setLevel(gfx.pick === 'auto' ? 2 : +gfx.pick); banner('Graphics: ' + (gfx.pick === 'auto' ? 'Auto' : GFX.LEVELS[gfx.lv].name)); });
+  function size3d(){ const pr = Math.min(GFX.LEVELS[gfx.lv].px, GFX.LEVELS[gfx.lv].px < 1 ? .75 : devicePixelRatio || 1); renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false); pipe.size(innerWidth, innerHeight, pr); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+  // Daylight: a real photographed sky (Poly Haven, CC0) that also lights the scene and shows up in every reflection, plus the sun as a proper light
+  const sunDir = GFX.SUN_DIR, pmrem = new THREE.PMREMGenerator(renderer);
+  scene.background = new THREE.Color(0x7fa3cc); scene.fog = new THREE.FogExp2(GFX.HAZE, .000165); scene.environmentIntensity = GFX.SKY_SCALE;
+  const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x5a6a42, 1.6); scene.add(hemi);   // stands in until the sky picture has loaded
+  new THREE.TextureLoader().load('assets/world/sky-day.webp', tx => { tx.mapping = THREE.EquirectangularReflectionMapping; tx.colorSpace = THREE.SRGBColorSpace;
+    scene.background = tx; scene.backgroundIntensity = GFX.SKY_SCALE; scene.environment = pmrem.fromEquirectangular(tx).texture; hemi.intensity = 0; });
+  const sunL = new THREE.DirectionalLight(new THREE.Color(1, .93, .80), 5); sunL.castShadow = true; sunL.shadow.mapSize.set(2048, 2048);
+  Object.assign(sunL.shadow.camera, { left:-190, right:190, top:190, bottom:-190, near:10, far:1500 }); sunL.shadow.bias = -0.0005; sunL.shadow.normalBias = .06; scene.add(sunL, sunL.target);
   // terrain: value-noise fBm along a winding valley
   function hash(x, y){ let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
   function vnoise(x, y){ const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf*xf*(3-2*xf), v = yf*yf*(3-2*yf); const a = hash(xi,yi), b = hash(xi+1,yi), c = hash(xi,yi+1), d = hash(xi+1,yi+1); return a + (b-a)*u + (c-a)*v + (a-b-c+d)*u*v; }
@@ -595,38 +604,27 @@ function tvMain(){
   const yawAt = Z => -Math.atan((pathX(Z - 5) - pathX(Z))/5);
   const W3 = (x, y, Z) => new THREE.Vector3(pathX(Z) + x*XS, altS(Z) + y*YS, Z);
   const CW = 4200, CD = 2400, SX = 140, SZ = 80;
-  const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0 });
-  // Blender-baked seamless ground detail (clumps, blades, pebbles) and bumps, tiled every 24 m over the valley colours
-  const texL = new THREE.TextureLoader(), tile = (url, srgb, rx, ry, cb) => texL.load(url, t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; cb(t); });
-  tile('assets/world/ground-detail.jpg', true, CW/24, CD/24, t => { groundMat.map = t; groundMat.color.setScalar(1.3); groundMat.needsUpdate = true; });
-  tile('assets/world/ground-normal.jpg', false, CW/24, CD/24, t => { groundMat.normalMap = t; groundMat.normalScale.set(.9, .9); groundMat.needsUpdate = true; });
-  const cGrass = new THREE.Color(0x6f8f3e), cForest = new THREE.Color(0x2f4d23), cRock = new THREE.Color(0x7d7468), cSnow = new THREE.Color(0xf2f0ea), cSand = new THREE.Color(0xc2b28a), tmpC = new THREE.Color();
-  const treeGeo = new THREE.ConeGeometry(5, 18, 6); treeGeo.translate(0, 9, 0);
-  const treeMat = new THREE.MeshStandardMaterial({ color: 0x3f6b2c, roughness: 1, flatShading: true });
+  const groundMat = GFX.groundMaterial();
+  GFX.makeNoise(hash);
   const chunks = [];
-  function buildChunk(ch, z0){
-    ch.z0 = z0; const pos = ch.geo.attributes.position, col = ch.geo.attributes.color, cx0 = pathX(z0 - CD/2); ch.mesh.position.set(cx0, 0, z0 - CD/2);
-    for (let i = 0; i < pos.count; i++) { const wx = pos.getX(i) + cx0, wz = pos.getZ(i) + z0 - CD/2, h = height(wx, wz); pos.setY(i, h); const r = fbm(wx/60, wz/60);
-      if (h < 6) tmpC.copy(cSand); else if (h < 70 + r*40) tmpC.copy(cGrass).lerp(cForest, r*.7); else if (h < 160 + r*50) tmpC.copy(cForest).lerp(cRock, THREE.MathUtils.smoothstep(h, 110, 200)); else if (h < 250 + r*40) tmpC.copy(cRock); else tmpC.copy(cSnow);
-      tmpC.offsetHSL(0, 0, (r - .5)*.08); col.setXYZ(i, tmpC.r, tmpC.g, tmpC.b); }
-    pos.needsUpdate = true; col.needsUpdate = true; ch.geo.computeVertexNormals(); ch.geo.computeBoundingSphere();
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); let n = 0;
-    for (let i = 0; i < 2600 && n < 1400; i++) { const wx = cx0 + (hash(i, z0|0) - .5)*CW*.8, wz = z0 - hash(z0|0, i)*CD, h = height(wx, wz); if (h < 10 || h > 150 || fbm(wx/300, wz/300) < .45) continue; const s = .7 + hash(i*7, z0|0)*.9; sc.set(s, s*(.8 + hash(i, 3)*.6), s); m.compose(new THREE.Vector3(wx, h - 1, wz), q, sc); ch.trees.setMatrixAt(n++, m); }
-    ch.trees.count = n; ch.trees.instanceMatrix.needsUpdate = true; ch.trees.computeBoundingSphere();
+  // Each 2.4 km stretch is worked out a little at a time (a generator), so flying into new country never causes a stutter
+  const N_TREES = 11000;
+  function* buildChunk(ch, z0){
+    const pos = ch.geo.attributes.position, mask = ch.geo.attributes.mask, cx0 = pathX(z0 - CD/2), P = new Float32Array(pos.count*3);
+    const wood = (x, z) => THREE.MathUtils.smoothstep(fbm(x/300, z/300), .43, .60);
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), wx = x + cx0, wz = z + z0 - CD/2; P[i*3] = x; P[i*3 + 1] = height(wx, wz); P[i*3 + 2] = z; mask.setXYZ(i, wood(wx, wz), 0, 0); if (i % 200 === 199) yield; }
+    const ip = ch.trees.geometry.attributes.iPos, iv = ch.trees.geometry.attributes.iVar; let n = 0;
+    for (let i = 0; i < N_TREES*2.4 && n < N_TREES; i++) { if (i % 150 === 149) yield;
+      const u = hash(i, z0|0), wx = cx0 + (u - .5)*CW*.86, wz = z0 - hash(z0|0, i)*CD, w = wood(wx, wz), q = hash(i*3 + 1, z0|0); if (w < .04 ? q > .02 : q > w*1.3) continue;   // thick in the woods, a rare lone tree in the meadows
+      const h = height(wx, wz); if (h < 7 || h > 205 + q*25) continue; if (Math.abs(height(wx + 12, wz) - h) > 11) continue;   // not in the lake, above the tree line, or on a cliff
+      const k = hash(i*7, z0|0), v = k < .36 ? 0 : k < .62 ? 1 : k < .85 ? 2 : 3, s = [15, 13, 22, 18][v]*(.62 + hash(i, 3)*.7)*(h > 150 ? .75 : 1); ip.setXYZW(n, wx, h - .5, wz, s); iv.setXY(n, v, hash(i*11, 5)); n++; }
+    yield;
+    pos.array.set(P); pos.needsUpdate = true; mask.needsUpdate = true; ch.geo.computeVertexNormals(); ch.geo.computeBoundingSphere(); ch.mesh.position.set(cx0, 0, z0 - CD/2);
+    ch.nTrees = n; ch.trees.geometry.instanceCount = Math.floor(n*GFX.LEVELS[gfx.lv].trees); ip.needsUpdate = iv.needsUpdate = true;
   }
-  for (let i = 0; i < 3; i++) { const geo = new THREE.PlaneGeometry(CW, CD, SX, SZ); geo.rotateX(-Math.PI/2); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count*3), 3)); const mesh = new THREE.Mesh(geo, groundMat); mesh.receiveShadow = true; scene.add(mesh); const trees = new THREE.InstancedMesh(treeGeo, treeMat, 1400); trees.receiveShadow = true; scene.add(trees); const ch = { geo, mesh, trees }; chunks.push(ch); buildChunk(ch, 600 - i*CD); }
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x2b5876, roughness: .12, metalness: .25, transparent: true, opacity: .92 }));
-  // lake surface: Blender-baked ripple normals (scrolling with the wind) and the Blender sky reflected in it
-  tile('assets/world/water-normal.jpg', false, 12000/60, 12000/60, t => { Object.assign(water.material, { normalMap: t, color: new THREE.Color(0x1d4660), roughness: .06, metalness: .05, opacity: .95 }); water.material.normalScale.set(.45, .45); water.material.needsUpdate = true; }); water.rotation.x = -Math.PI/2; water.position.y = 2; water.receiveShadow = true; scene.add(water);
-  const ccv = document.createElement('canvas'); ccv.width = ccv.height = 256; const g2 = ccv.getContext('2d');
-  for (let i = 0; i < 26; i++) { const x = 60 + Math.random()*136, y = 90 + Math.random()*70, r = 30 + Math.random()*50, gr = g2.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0,'rgba(255,255,255,.55)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g2.fillStyle = gr; g2.fillRect(0, 0, 256, 256); }
-  const cloudTex = new THREE.CanvasTexture(ccv); cloudTex.colorSpace = THREE.SRGBColorSpace;
-  const skyClouds = [];
-  // volumetric clouds rendered in Blender (assets/world/cloud1-3.png); the soft canvas cloud stands in until they load
-  const cloudMats = [1, 2, 3].map(n => { const m = new THREE.SpriteMaterial({ map: cloudTex, color: 0xfff1e6, transparent: true, depthWrite: false, opacity: .7, fog: false });
-    new THREE.TextureLoader().load('assets/world/cloud' + n + '.png', tx => { tx.colorSpace = THREE.SRGBColorSpace; m.map = tx; m.color.setRGB(1.35, 1.3, 1.25); m.opacity = .95; m.needsUpdate = true; }); return m; });
-  for (let i = 0; i < 60; i++) { const sp = new THREE.Sprite(cloudMats[i % 3]); const s = 220 + Math.random()*300; sp.scale.set(s*1.8, s, 1); sp.position.set((Math.random() - .5)*4000, 560 + Math.random()*350, -Math.random()*7000); scene.add(sp); skyClouds.push(sp); }
-
+  let building = null; const startChunk = (ch, z0) => { ch.z0 = z0; return buildChunk(ch, z0); };
+  for (let i = 0; i < 3; i++) { const geo = new THREE.PlaneGeometry(CW, CD, SX, SZ); geo.rotateX(-Math.PI/2); geo.setAttribute('mask', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count*3), 3)); const mesh = new THREE.Mesh(geo, groundMat); mesh.receiveShadow = true; scene.add(mesh); const trees = GFX.makeForest(N_TREES); scene.add(trees); const ch = { geo, mesh, trees, nTrees: 0 }; chunks.push(ch); for (const _ of startChunk(ch, 600 - i*CD)); }
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), GFX.waterMaterial()); water.rotation.x = -Math.PI/2; water.position.y = 2; water.receiveShadow = true; scene.add(water);
   // ---- reusable materials / geometries ----
   const M = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: .6, metalness: .1 }, o || {}));
   const paint = M(0xf4f4f2, { roughness: .35, metalness: .2 }), darkM = M(0x23272e), glassM = new THREE.MeshPhysicalMaterial({ color: 0x223344, roughness: .05, transparent: true, opacity: .75, clearcoat: 1 });
@@ -652,42 +650,43 @@ function tvMain(){
     g.scale.setScalar(.6); g.userData = { body, spins: [prop] }; scene.add(g); return g;
   }
   // Blender-made planes (assets/planes/*.glb). Until a model has loaded, the simple plane above stands in.
-  const planeTpl = {}, pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene(), envSky = new Sky(); envSky.scale.setScalar(50); envScene.add(envSky);
-  for (const k of ['turbidity','rayleigh','mieCoefficient','mieDirectionalG']) envSky.material.uniforms[k].value = su[k].value; envSky.material.uniforms.sunPosition.value.copy(sunDir);
-  const envMap = pmrem.fromScene(envScene, 0, .1, 1000).texture;
+  const planeTpl = {};
   const gltfLoader = new GLTFLoader();
-  for (const pl of PLANES) gltfLoader.load('assets/planes/' + pl.id + '.glb', gl => {
+  for (const pl of PLANES.filter(q => !q.dragon)) gltfLoader.load('assets/planes/' + pl.id + '.glb', gl => {
     const m = gl.scene, box = new THREE.Box3().setFromObject(m), sz = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
-    m.traverse(o => { if (!o.isMesh) return; o.castShadow = true; const mt = o.material; mt.envMap = envMap; mt.envMapIntensity = .9;
-      if (mt.name === 'Glass') Object.assign(mt, { transparent: true, opacity: .6, depthWrite: false });
-      if (mt.name === 'Disc') { Object.assign(mt, { transparent: true, opacity: .12, depthWrite: false }); o.castShadow = false; } });
-    planeTpl[pl.id] = { m, s: pl.span/sz.x, c };
+    GFX.dressPlane(pl.id, m, () => {
+    planeTpl[pl.id] = { m, s: pl.span/sz.x, c }; });
   }, undefined, e => console.warn('plane model failed to load', pl.id, e));
   function makePlane(color, id){
     const T = planeTpl[id]; if (!T) { const g = makeSimplePlane(color); g.userData.plane = 'simple'; return g; }
+    if (id === 'dragon') return makeDragonCraft(color);
     const g = new THREE.Group(), body = new THREE.Group(), m = T.m.clone(true), spins = []; g.add(body); body.add(m);
     m.scale.setScalar(T.s); m.position.copy(T.c).multiplyScalar(-T.s);
-    let trim = null; const tilts = []; m.traverse(o => { if (o.name.startsWith('Tilt')) tilts.push(o); if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { trim = trim || Object.assign(o.material.clone(), { color: new THREE.Color(color) }); o.material = trim; } });
+    const trims = new Map(), tilts = []; m.traverse(o => { if (o.name.startsWith('Tilt')) tilts.push(o); if (o.name.startsWith('Spin')) { spins.push(o); o.userData.axis = o.name.startsWith('SpinRotor') ? 'y' : o.name.startsWith('SpinTail') ? 'x' : 'z'; o.userData.rate = o.name.startsWith('SpinRotor') ? 24 : 60; } if (o.isMesh && o.material.name === 'Trim') { if (!trims.has(o.material)) trims.set(o.material, GFX.trimFor(o.material, color)); o.material = trims.get(o.material); } });
     g.userData = { body, spins, tilts, plane: id }; scene.add(g); return g;
   }
   const ringMatProto = M(0xffc23d, { emissive: 0xff9a00, emissiveIntensity: .55, roughness: .3, metalness: .6 });
   const stormM = M(0x6a6488, { roughness: 1, flatShading: true, emissive: 0x1a1630 }), boltM = new THREE.MeshBasicMaterial({ color: 0xffe14d });
   const sphG = new THREE.IcosahedronGeometry(1, 1);
   function shaggy(r, detail, amt, seed){ const g = new THREE.IcosahedronGeometry(r, detail), p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = 1 + amt*(hash(Math.round(v.x*40 + seed), Math.round(v.y*40 + v.z*17)) - .5); v.multiplyScalar(k); p.setXYZ(i, v.x, v.y, v.z); } g.computeVertexNormals(); return g; }
+  // round off a lumpy shape's facets: every corner gets the average direction of the faces that meet there
+  function smoothN(g){ const p = g.attributes.position, n = g.attributes.normal, m = new Map(), key = i => p.getX(i).toFixed(3) + ',' + p.getY(i).toFixed(3) + ',' + p.getZ(i).toFixed(3);
+    for (let i = 0; i < p.count; i++) { const k = key(i), v = m.get(k) || [0, 0, 0]; v[0] += n.getX(i); v[1] += n.getY(i); v[2] += n.getZ(i); m.set(k, v); }
+    for (let i = 0; i < p.count; i++) { const v = m.get(key(i)), l = Math.hypot(...v) || 1; n.setXYZ(i, v[0]/l, v[1]/l, v[2]/l); } return g; }
+  const sphF = new THREE.IcosahedronGeometry(1, 4);
   function labelSprite(txt){ const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const x = c.getContext('2d'); x.font = '800 84px "Baloo 2",sans-serif'; x.textAlign = 'center'; x.lineWidth = 12; x.strokeStyle = 'rgba(40,20,0,.7)'; x.strokeText(txt, 512, 96); x.fillStyle = '#ffe07a'; x.fillText(txt, 512, 96); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, fog: false })); s.scale.set(4, 1, 1); return s; }
   function makeObj(o){
     const g = new THREE.Group(); g.userData.kind = o.k;
     if (o.k === 'ring' && worldTpl.hoop) { // Blender-built gold hoop, scaled to the hoop size; its own material so it can light up green/orange
       const h = worldTpl.hoop.clone(true), ring = h.getObjectByName('Ring'); h.scale.setScalar(o.r*XS); g.add(h);
-      ring.material = ring.material.clone(); Object.assign(ring.material, { emissive: new THREE.Color(0xff9a00), emissiveIntensity: .45 }); g.userData.m = ring; }
+      const glow = h.getObjectByName('Glow'); ring.material = ring.material.clone(); Object.assign(ring.material, { emissive: new THREE.Color(0xff9a00), emissiveIntensity: .30 }); glow.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.1, .3) }); g.userData.m = ring; g.userData.glow = glow; }
     else if (o.k === 'storm' && stormMats.ready) { // thunderstorm cell rendered as a real volume in Blender, shown as a camera-facing picture
-      const s = o.r*XS*3.4, cloud = new THREE.Sprite(stormMats.cloud), flash = new THREE.Sprite(stormMats.flash);
+      const s = o.r*XS*3.4, v = o.x*7919 % 2 > 0 ? 1 : 2, cloud = new THREE.Sprite(stormMats['cloud' + v]), flash = new THREE.Sprite(stormMats['flash' + v]);
       for (const sp of [cloud, flash]) { sp.scale.set(s, s, 1); sp.position.y = -.12*o.r*XS; g.add(sp); } flash.renderOrder = 1; g.userData.bolt = flash; }
     else if (o.k === 'ring') { const m = new THREE.Mesh(new THREE.TorusGeometry(o.r*XS, o.r*XS*.09, 14, 48), ringMatProto.clone()); m.castShadow = true; g.add(m); g.userData.m = m; }
     else if (o.k === 'storm') { for (const [x,y,z,r] of [[-.5,.1,0,.6],[0,-.1,.2,.75],[.55,.05,-.1,.55],[.1,.35,0,.5],[-.2,-.3,-.2,.45]]) { const s = new THREE.Mesh(sphG, stormM); s.position.set(x*o.r*XS*1.2, y*o.r*XS, z*o.r*XS); s.scale.setScalar(r*o.r*XS); g.add(s); }
       const bolt = new THREE.Group(); for (const [x,y,a] of [[0,-.6,.3],[-.1,-.95,-.3],[.05,-1.3,.3]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(.08, .45, .08), boltM); b.position.set(x*o.r*XS, y*o.r*XS, 0); b.rotation.z = a; b.scale.setScalar(o.r*XS); bolt.add(b); } g.add(bolt); g.userData.bolt = bolt; }
-    else if (o.k === 'tree' && worldModel(g, 'tree')) {}
+    else if (o.k === 'tree' && GFX.treesReady('giant-fir')) g.add(GFX.makeGiantTree());
     else if (o.k === 'tower' && worldModel(g, 'tower')) { g.userData.lt = g.getObjectByName('Light'); }
     else if (o.k === 'hill' && worldModel(g, 'hill')) {}
     else if (o.k === 'moss' && worldTpl.keevquatch) g.add(makeKeevanBlender(g));
@@ -736,23 +735,23 @@ function tvMain(){
   }
   function makeKeevan(root){
     // KeevQuatch in 3D: original dancing giant, unit height 1 (scaled to size), feet at y = 0
-    const k = new THREE.Group(), fur = M(0x7a5236, { roughness: 1, flatShading: true }), dark = M(0x4d3220, { roughness: 1, flatShading: true }), skin = M(0xd2aa82, { roughness: .9 });
+    const k = new THREE.Group(), fur = GFX.furMaterial(0x7a5236, { bump: .07 }), furS = GFX.furMaterial(0x7a5236, { scale: 3.7, bump: .07 }), dark = GFX.furMaterial(0x4d3220, { scale: 3.7, bump: .06 }), paw = GFX.furMaterial(0x4d3220, { scale: .5, bump: .06 }), skin = M(0xd2aa82, { roughness: .9 });
     const ud = root.userData;
-    for (const sd of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .3, 8), dark); leg.position.set(sd*.12, .15, 0); k.add(leg); const foot = new THREE.Mesh(sphG, dark); foot.scale.set(.12, .05, .18); foot.position.set(sd*.13, .03, -.06); k.add(foot); ud['leg' + sd] = leg; ud['foot' + sd] = foot; }
-    const body = new THREE.Mesh(shaggy(1, 3, .22, 1), fur); body.scale.set(.27, .3, .22); body.position.y = .52; body.castShadow = true; k.add(body);
-    const belly = new THREE.Mesh(sphG, M(0xa77b55, { roughness: 1 })); belly.scale.set(.15, .19, .06); belly.position.set(0, .5, -.17); k.add(belly);
+    for (const sd of [-1, 1]) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .3, 18), dark); leg.position.set(sd*.12, .15, 0); k.add(leg); const foot = new THREE.Mesh(sphF, paw); foot.scale.set(.12, .05, .18); foot.position.set(sd*.13, .03, -.06); k.add(foot); ud['leg' + sd] = leg; ud['foot' + sd] = foot; }
+    const body = new THREE.Mesh(smoothN(shaggy(1, 3, .22, 1)), fur); body.scale.set(.27, .3, .22); body.position.y = .52; body.castShadow = true; k.add(body);
+    const belly = new THREE.Mesh(sphF, M(0xa77b55, { roughness: 1 })); belly.scale.set(.15, .19, .06); belly.position.set(0, .5, -.17); k.add(belly);
     for (const sd of [-1, 1]) { const moss = mossPatch(sd); moss.position.set(sd*.18, .715, 0); moss.rotation.z = -sd*.25;   /* sits down on the shoulder, tipped to follow its slope */ k.add(moss); }
     const arms = [];
-    for (const sd of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sd*.24, .7, 0); const arm = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .3, 4, 8), fur); arm.position.y = .17; piv.add(arm); const hand = new THREE.Mesh(sphG, dark); hand.scale.setScalar(.07); hand.position.y = .36; piv.add(hand); k.add(piv); arms.push(piv); }
+    for (const sd of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sd*.24, .7, 0); const arm = new THREE.Mesh(new THREE.CapsuleGeometry(.05, .3, 6, 16), furS); arm.position.y = .17; piv.add(arm); const hand = new THREE.Mesh(sphF, paw); hand.scale.setScalar(.07); hand.position.y = .36; piv.add(hand); k.add(piv); arms.push(piv); }
     const head = new THREE.Group(); head.position.y = .92; k.add(head);
     const skullG = shaggy(1, 3, .2, 4), sp = skullG.attributes.position, sv = new THREE.Vector3();   // fur under the beanie is pressed flat so none pokes through
-    for (let i = 0; i < sp.count; i++) { sv.fromBufferAttribute(sp, i); if (sv.y > .25) { sv.setLength(Math.min(sv.length(), .88)); sp.setXYZ(i, sv.x, sv.y, sv.z); } } skullG.computeVertexNormals();
+    for (let i = 0; i < sp.count; i++) { sv.fromBufferAttribute(sp, i); if (sv.y > .25) { sv.setLength(Math.min(sv.length(), .88)); sp.setXYZ(i, sv.x, sv.y, sv.z); } } skullG.computeVertexNormals(); smoothN(skullG);
     const skull = new THREE.Mesh(skullG, fur); skull.scale.setScalar(.15); skull.castShadow = true; head.add(skull);
-    const face = new THREE.Mesh(sphG, skin); face.scale.set(.1, .09, .05); face.position.set(0, -.02, -.12); head.add(face);
+    const face = new THREE.Mesh(sphF, skin); face.scale.set(.1, .09, .05); face.position.set(0, -.02, -.12); head.add(face);
     const pupils = [];
     for (const sd of [-1, 1]) { const ew = new THREE.Mesh(new THREE.SphereGeometry(sd < 0 ? .04 : .05, 16, 12), M(0xffffff, { roughness: .3 })); ew.position.set(sd*.05, .02, -.155); head.add(ew); const pu = new THREE.Mesh(new THREE.SphereGeometry(.02, 10, 8), M(0x111111)); head.add(pu); pupils.push([pu, ew, sd]); }
-    const mouth = new THREE.Mesh(sphG, M(0x3a1a10)); mouth.scale.set(.05, .022, .02); mouth.position.set(0, -.06, -.16); head.add(mouth);
-    const tongue = new THREE.Mesh(sphG, M(0xff6f8e, { roughness: .5 })); tongue.scale.set(.025, .04, .015); tongue.position.set(.01, -.09, -.17); head.add(tongue);
+    const mouth = new THREE.Mesh(sphF, M(0x3a1a10)); mouth.scale.set(.05, .022, .02); mouth.position.set(0, -.06, -.16); head.add(mouth);
+    const tongue = new THREE.Mesh(sphF, M(0xff6f8e, { roughness: .5 })); tongue.scale.set(.025, .04, .015); tongue.position.set(.01, -.09, -.17); head.add(tongue);
     const cap = new THREE.Mesh(new THREE.SphereGeometry(.142, 28, 12, 0, Math.PI*2, 0, Math.PI/2), M(0x2ec4b6)); cap.position.y = .065; head.add(cap);
     const band = new THREE.Mesh(new THREE.TorusGeometry(.142, .014, 10, 40), M(0xffd23f)); band.rotation.x = Math.PI/2; band.position.y = .065; head.add(band);
     const prop = new THREE.Group(); prop.position.y = .22; head.add(prop); const stem = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, .03), M(0xff5a4e)); stem.position.y = -.01; head.add(stem); stem.position.copy(prop.position).y -= .015;
@@ -762,23 +761,21 @@ function tvMain(){
     return k;
   }
   // Blender-built scenery (assets/world/*.glb from blender/build_scenery.py). Until each loads, the simple shapes above stand in.
-  const worldTpl = {};
-  // storm clouds: assets/world/storm.png + storm-flash.png (volumetric Cycles renders from build_scenery.py); simple shapes stand in until both load
+  const worldTpl = {}, hillMat = GFX.groundMaterial({ rock: true }); GFX.treesReady('giant-fir');
+  // storm clouds: volumetric pictures from blender/render_clouds.cpp (cloud with rain, plus its lightning); simple shapes stand in until all have loaded
   const stormMats = { ready: false }; let stormLoaded = 0;
-  for (const [key, file] of [['cloud', 'storm.png'], ['flash', 'storm-flash.png']]) {
-    stormMats[key] = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: true });
-    new THREE.TextureLoader().load('assets/world/' + file, tx => { tx.colorSpace = THREE.SRGBColorSpace; stormMats[key].map = tx; stormMats[key].needsUpdate = true; if (++stormLoaded === 2) stormMats.ready = true; }, undefined, e => console.warn('storm picture failed to load', file, e)); }
+  for (const v of [1, 2]) for (const [key, file] of [['cloud' + v, 'storm' + v], ['flash' + v, 'storm' + v + 'f']]) {
+    const fl = key[0] === 'f'; stormMats[key] = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: !fl, blending: fl ? THREE.AdditiveBlending : THREE.NormalBlending }); stormMats[key].color.setScalar(fl ? 7 : .46);
+    new THREE.TextureLoader().load('assets/world/' + file + '.webp', tx => { tx.colorSpace = THREE.SRGBColorSpace; stormMats[key].map = tx; stormMats[key].needsUpdate = true; if (++stormLoaded === 4) stormMats.ready = true; }, undefined, e => console.warn('storm picture failed to load', file, e)); }
   // KeevQuatch uses the smoother built-in model (makeKeevan), at Walter's ask; keevquatch.glb is kept but not loaded
-  for (const n of ['tree', 'tree-lo', 'tower', 'hill', 'hoop']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
-    gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = n !== 'tree-lo'; o.receiveShadow = true; } });
+  for (const n of ['tree', 'tower', 'hill', 'hoop']) gltfLoader.load('assets/world/' + n + '.glb', gl => {
+    gl.scene.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (n === 'hill') o.material = hillMat; } });
     worldTpl[n] = gl.scene;
-    if (n === 'hoop') gl.scene.traverse(o => { if (o.isMesh) Object.assign(o.material, { envMap, envMapIntensity: 1.1 }); });
-    if (n === 'tree-lo') { let geo = null; gl.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); for (const ch of chunks) { ch.trees.geometry = geo; ch.trees.material = mat; } }
   }, undefined, e => console.warn('scenery model failed to load', n, e));
-  // far snowy mountain range built in Blender: a ring round the horizon that travels with the player
+  // far alpine range: rock, snow and shadows baked in Blender (build_mountains.py) with the game's own sun. It travels with the pilots, like the horizon does
   let mountains = null;
-  gltfLoader.load('assets/world/mountains.glb', gl => { mountains = gl.scene; mountains.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } }); scene.add(mountains); });
+  gltfLoader.load('assets/world/mountains-lit.glb', gl => new THREE.TextureLoader().load('assets/world/mountains-lit.webp', tx => { tx.colorSpace = THREE.SRGBColorSpace; tx.flipY = false; tx.anisotropy = 8;
+    gl.scene.traverse(o => { if (o.isMesh) { mountains = o; } }); mountains.material = new THREE.MeshBasicMaterial({ map: tx, color: new THREE.Color(2, 2, 2) }); mountains.frustumCulled = false; mountains.scale.y = .74; scene.add(mountains); }));
   function worldModel(g, n){ const T = worldTpl[n]; if (!T) return null; const m = T.clone(true); g.add(m); return m; }
   /* ---- Jade Sky Dragon: an original giant sky dragon with big flapping wings (assets/world/dragon.glb + dragon-wings.glb from blender/build_dragon.py), about 205 m long, wingspan about 110 m.
      Scenery only, like a fly-past: no hitbox and no points, so scores and high scores are unchanged.
@@ -787,6 +784,8 @@ function tvMain(){
      The model is straight in the file. Each frame every vertex is bent onto a spine that follows the path the head
      has flown (like a kite tail), plus a slow swimming wave down the body. */
   const DRAGON_L = 192, DRAGON_N = 97;   // tail tip (m behind the head) and spine samples
+  const pdTpl = { parts: [], wings: null }; // the pilot dragon's copy of the same model (see makeDragonCraft)
+  const pdReady = () => { if (pdTpl.parts.length && pdTpl.wings) planeTpl.dragon = pdTpl; };
   const dragon = { g: new THREE.Group(), parts: [], ready: false, on: false, tau: 0, next: 7, sd: 1, trail: [], roared: false,
     P: new Float32Array(DRAGON_N*3), S: new Float32Array(DRAGON_N*3), U: new Float32Array(DRAGON_N*3), F: new Float32Array(DRAGON_N*3), B: new Float32Array(DRAGON_N*3) };
   dragon.g.visible = false; scene.add(dragon.g);
@@ -794,22 +793,24 @@ function tvMain(){
     gl.scene.updateMatrixWorld(true);
     gl.scene.traverse(o => { if (!o.isMesh) return;
       const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld);
-      const mat = o.material; if (mat.name === 'GlowEye') Object.assign(mat, { emissive: new THREE.Color(0xffa020), emissiveIntensity: 2.5 }); else Object.assign(mat, { envMap, envMapIntensity: .5 });
+      let mat = o.material; if (mat.name === 'GlowEye') Object.assign(mat, { emissive: new THREE.Color(0xffa020), emissiveIntensity: 4 }); else mat = GFX.dragonSkin(geo, mat, o.name);
       const pos = geo.attributes.position, n = pos.count, rest = Float32Array.from(pos.array), restN = Float32Array.from(geo.attributes.normal.array);
       const seg = new Uint16Array(n), fr = new Float32Array(n), dz = new Float32Array(n);
       for (let i = 0; i < n; i++) { const z = rest[i*3 + 2], s = clamp(z, 0, DRAGON_L), f = s/DRAGON_L*(DRAGON_N - 1); seg[i] = Math.min(DRAGON_N - 2, Math.floor(f)); fr[i] = f - seg[i]; dz[i] = s - z; }
       geo.attributes.position.setUsage(THREE.DynamicDrawUsage); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; dragon.g.add(m);
       dragon.parts.push({ geo, rest, restN, seg, fr, dz });
+      pdTpl.parts.push({ geo: geo.clone(), mat, name: o.name });
     });
-    dragon.ready = true;
+    dragon.ready = true; pdReady();
   }, undefined, e => console.warn('dragon model failed to load', e));
   // big bat-style wings (assets/world/dragon-wings.glb): the inner wing hinges at the shoulder, the outer wing at the elbow,
   // so each beat sweeps down and the wingtips follow a moment later. The shoulder rides on the bent spine WING_S m behind the head.
   const WING_S = 28, wings = { root: new THREE.Group(), parts: {} }; wings.root.matrixAutoUpdate = false; dragon.g.add(wings.root);
   gltfLoader.load('assets/world/dragon-wings.glb', gl => {
-    gl.scene.traverse(o => { if (o.isMesh) { Object.assign(o, { castShadow: true, receiveShadow: true, frustumCulled: false }); Object.assign(o.material, { side: THREE.DoubleSide, envMap, envMapIntensity: .5 }); }
+    gl.scene.traverse(o => { if (o.isMesh) { Object.assign(o, { castShadow: true, receiveShadow: true, frustumCulled: false }); Object.assign(o.material, { side: THREE.DoubleSide }); }
       if (/^Wing(In|Out)[LR]$/.test(o.name)) wings.parts[o.name] = o; });
+    pdTpl.wings = gl.scene.clone(true); pdReady();
     wings.root.add(gl.scene);
   }, undefined, e => console.warn('dragon wings failed to load', e));
   // the glowing pearl it chases (a folk-tale touch), with a soft halo
@@ -893,6 +894,66 @@ function tvMain(){
     pearl.position.set(P[0] + F[0]*34 + U[0]*(3 + Math.sin(t*2)*2), P[1] + F[1]*34 + U[1]*(3 + Math.sin(t*2)*2), P[2] + F[2]*34 + U[2]*(3 + Math.sin(t*2)*2));
     pearl.position.addScaledVector(new THREE.Vector3(S[0], S[1], S[2]), Math.sin(t*1.3)*4);
   }
+  /* ---- Pilot dragon: a pilot can fly the Jade Sky Dragon (pick "Jade dragon" on the phone). Same model, shrunk to craft size.
+     Like the big one, its straight model is bent onto a spine that follows the path this pilot's head has flown, so the tail
+     swings out through the turns and the body ripples. Here the bending runs on the graphics card (vertex shader), so six
+     dragons cost almost nothing. Scoring and hitbox are the same as every craft: one small point, at the shoulders. */
+  const PD_N = 33, PD_SC = 15/102, PD_SL = .1;   // spine samples; size across (wingspan 102 m -> 15 m); size along (192 m -> 19 m)
+  const PD_GLSL = `uniform vec3 pdP[${PD_N}]; uniform vec3 pdS[${PD_N}]; uniform vec3 pdU[${PD_N}]; uniform vec3 pdF[${PD_N}];
+void pdFrame(float z, out vec3 P, out vec3 S, out vec3 U, out vec3 F, out float d){
+  float s = clamp(z, 0.0, ${DRAGON_L.toFixed(1)}), f = s/${DRAGON_L.toFixed(1)}*${(PD_N - 1).toFixed(1)}; int i = min(${PD_N - 2}, int(floor(f))); float w = f - float(i);
+  P = mix(pdP[i], pdP[i + 1], w); S = mix(pdS[i], pdS[i + 1], w); U = mix(pdU[i], pdU[i + 1], w); F = mix(pdF[i], pdF[i + 1], w); d = s - z; }
+`;
+  function pdPatch(mat, U){ // swap three.js's "use the vertex as is" lines for "lay the vertex onto the spine"
+    mat.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PD_GLSL)
+        .replace('#include <beginnormal_vertex>', 'vec3 nP, nS, nU, nF; float nD; pdFrame(position.z, nP, nS, nU, nF, nD);\nvec3 objectNormal = normalize(nS*normal.x + nU*normal.y - nF*normal.z);\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif')
+        .replace('#include <begin_vertex>', `vec3 qP, qS, qU, qF; float qD; pdFrame(position.z, qP, qS, qU, qF, qD);\nvec3 transformed = qP + qS*(position.x*${PD_SC}) + qU*(position.y*${PD_SC}) + qF*(qD*${PD_SL});\n#ifdef USE_ALPHAHASH\nvPosition = vec3(position);\n#endif`); };
+    mat.customProgramCacheKey = () => 'pilotDragon';
+  }
+  function makeDragonCraft(color){
+    const g = new THREE.Group(), U = {}; for (const k of ['pdP', 'pdS', 'pdU', 'pdF']) U[k] = { value: Array.from({ length: PD_N }, () => new THREE.Vector3()) };
+    const trim = new THREE.MeshStandardMaterial({ color, roughness: .45 }); pdPatch(trim, U); // back fins and tail tuft in the pilot's colour
+    for (const pt of pdTpl.parts) {
+      const mat = pt.name === 'Fins' || pt.name === 'TailTuft' ? trim : pt.mat.clone(); if (mat !== trim) pdPatch(mat, U);
+      const m = new THREE.Mesh(pt.geo, mat); m.frustumCulled = false; m.castShadow = true;
+      m.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); pdPatch(m.customDepthMaterial, U); // so its shadow bends too
+      g.add(m);
+    }
+    const wr = new THREE.Group(), wm = pdTpl.wings.clone(true), W = {}; wr.matrixAutoUpdate = false; wr.add(wm); g.add(wr);
+    wm.traverse(o => { if (o.isMesh) o.frustumCulled = false; if (/^Wing(In|Out)[LR]$/.test(o.name)) W[o.name] = o; });
+    g.userData = { dragon: true, plane: 'dragon', U, wr, W, trail: null, ph: Math.random()*6, roll: 0 }; scene.add(g); return g;
+  }
+  const pdB = Array.from({ length: PD_N }, () => new THREE.Vector3()), pdV = new THREE.Vector3(), pdA = new THREE.Vector3(), pdC = new THREE.Vector3(), pdE = new THREE.Vector3();
+  function pdTrailAt(tr, D, out){ let lo = 0, hi = tr.length - 1; if (D <= tr[0].d) return out.set(tr[0].x, tr[0].y, tr[0].z);
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].d < D) lo = m; else hi = m; }
+    const a = tr[lo], b = tr[hi], f = (D - a.d)/Math.max(1e-6, b.d - a.d); return out.set(a.x + (b.x - a.x)*f, a.y + (b.y - a.y)*f, a.z + (b.z - a.z)*f); }
+  function pilotDragonTick(g, p, t, dt){
+    const u = g.userData, { pdP, pdS, pdU, pdF } = u.U, Lw = DRAGON_L*PD_SL, lead = WING_S*PD_SL;
+    // the hitbox point sits at the shoulders; the head leads it by a few metres in the direction of flight
+    const yaw = yawAt(rigZ) - p.vx*.08, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const head = W3(p.x, p.y, rigZ); head.x += fx*lead; head.z += fz*lead; head.y += Math.sin(t*2 + p.x)*.3 + clamp(p.vy*1.2, -1.5, 1.5);
+    let tr = u.trail; if (!tr) { tr = u.trail = []; for (let s = Lw + 8; s >= 0; s -= 1) tr.push({ x: head.x - fx*s, y: head.y, z: head.z - fz*s, d: Lw + 8 - s }); }
+    const last = tr[tr.length - 1], step = Math.hypot(head.x - last.x, head.y - last.y, head.z - last.z);
+    if (step > .2) tr.push({ x: head.x, y: head.y, z: head.z, d: last.d + step });
+    const dHead = tr[tr.length - 1].d + (step > .2 ? 0 : step); while (tr.length > 2 && tr[1].d < dHead - Lw - 8) tr.shift();
+    for (let i = 0; i < PD_N; i++) { if (i === 0) pdB[0].copy(head); else pdTrailAt(tr, dHead - i/(PD_N - 1)*Lw, pdB[i]); }
+    // swimming ripple, growing from the neck to the tail, plus a bank into the turn that eases off toward the tail
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < PD_N; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(PD_N - 1, i + 1), src = pass ? pdP.value : pdB;
+      pdA.subVectors(src[a], src[b]).normalize(); pdC.copy(dUp).addScaledVector(pdA, -pdA.dot(dUp)).normalize(); pdE.crossVectors(pdA, pdC);
+      if (!pass) { const s = i/(PD_N - 1)*DRAGON_L, A = .55*THREE.MathUtils.smoothstep(s, 0, 50), ph = s*2*Math.PI/90 - t*4.2;
+        pdP.value[i].copy(pdB[i]).addScaledVector(pdE, A*Math.sin(ph)).addScaledVector(pdC, A*.4*Math.sin(ph + 1.3)); continue; }
+      pdC.crossVectors(pdE, pdA); const r = u.roll*(1 - .6*i/(PD_N - 1)), c = Math.cos(r), sn = Math.sin(r);
+      pdF.value[i].copy(pdA); pdS.value[i].copy(pdE).multiplyScalar(c).addScaledVector(pdC, sn); pdU.value[i].copy(pdC).multiplyScalar(c).addScaledVector(pdE, -sn);
+    }
+    // wings ride on the shoulders and flap: about one beat a second, quicker while climbing
+    const f = WING_S/DRAGON_L*(PD_N - 1), j = Math.floor(f), w = f - j, L = (A, o) => o.copy(A[j]).lerp(A[j + 1], w);
+    L(pdS.value, pdA).normalize().multiplyScalar(PD_SC); L(pdU.value, pdC).normalize().multiplyScalar(PD_SC); L(pdF.value, pdE).normalize(); L(pdP.value, pdV).addScaledVector(pdE, WING_S*PD_SC);
+    u.wr.matrix.makeBasis(pdA, pdC, pdE.multiplyScalar(-PD_SC)).setPosition(pdV); u.wr.matrixWorldNeedsUpdate = true;
+    u.ph += dt*2*Math.PI/(p.vy > .25 ? .65 : 1); const a = .6*Math.sin(u.ph) + .12, b = .5*Math.sin(u.ph - .9) + .05, W = u.W;
+    if (W.WingInR) { W.WingInR.rotation.z = a; W.WingOutR.rotation.z = b; W.WingInL.rotation.z = -a; W.WingOutL.rotation.z = -b; }
+  }
   const meshes = new Map(), planes3 = new Map();
   let rigZ = 0, curV = 0, camPos = null, camD = 18; const look = new THREE.Vector3(), vtmp = new THREE.Vector3();
   const proj = (x, y, z) => { vtmp.copy(W3(x, y, rigZ - z*ZS)).project(camera); return { X: (vtmp.x + 1)/2*W, Y: (1 - vtmp.y)/2*H, s: 1, behind: vtmp.z > 1 }; };
@@ -906,6 +967,7 @@ function tvMain(){
       let g = planes3.get(p.id); if (g && g.userData.plane !== p.plane && planeTpl[p.plane]) { scene.remove(g); g = null; }
       if (!g) { g = makePlane(p.color, p.plane); planes3.set(p.id, g); }
       const H = planeOf(p.plane), u = g.userData, k = Math.min(1, dt*H.roll);
+      if (u.dragon) { u.roll += (clamp(-p.vx*.35, -H.bank, H.bank) - u.roll)*k; pilotDragonTick(g, p, t, dt); continue; }
       g.position.copy(W3(p.x, p.y, rigZ)); g.position.y += H.heli ? Math.sin(t*1.3 + p.x)*.25 + Math.sin(t*3.1)*.08 : Math.sin(t*2 + p.x)*.3*(H.span > 10 ? .6 : 1);
       g.rotation.set(0, yawAt(rigZ) - p.vx*H.yaw, 0);
       // roll and pitch ease toward their targets at each craft's own rate (a jetliner rolls slowly, a biplane snaps over)
@@ -922,7 +984,7 @@ function tvMain(){
       if (o.z > 105) continue;
       let g = meshes.get(o); if (!g) { g = makeObj(o); meshes.set(o, g); } seen.add(o);
       const Zw = rigZ - o.z*ZS, yaw = yawAt(Zw);
-      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (o.k === 'storm') { const ph = (t*.75 + o.x*3 + 9) % 1; g.userData.bolt.visible = ph < .05 || (ph > .09 && ph < .12); /* quick double flicker, like real lightning */ } }
+      if (o.k === 'ring' || o.k === 'storm') { g.position.copy(W3(o.x, o.y, Zw)); g.rotation.y = yaw; if (o.k === 'ring' && o.done) { g.userData.m.material.emissive.setHex(o.res === 'touch' ? 0xff7a1a : 0x40ff90); if (g.userData.glow) { g.userData.m.material.emissiveIntensity = .7; g.userData.glow.material.color.setRGB(...(o.res === 'touch' ? [4, 1.1, .1] : [.25, 4, 1.2])); } } if (o.k === 'storm') { const ph = (t*.75 + o.x*3 + 9) % 1; g.userData.bolt.visible = ph < .05 || (ph > .09 && ph < .12); /* quick double flicker, like real lightning */ } }
       else {
         const wx = pathX(Zw) + o.x*XS, base = height(wx, Zw) - 2, top = altS(Zw) + o.top*YS, h = Math.max(4, top - base), hw = o.w/2*XS;
         g.position.set(wx, base, Zw); g.rotation.y = yaw + (o.k === 'moss' ? Math.PI : 0);
@@ -942,7 +1004,7 @@ function tvMain(){
         }
       }
     }
-    for (const [o, g] of meshes) if (!seen.has(o)) { scene.remove(g); g.traverse(m => { if (m.isMesh && m.material !== stormM && m.material !== boltM) m.material.dispose?.(); }); meshes.delete(o); }
+    for (const [o, g] of meshes) if (!seen.has(o)) { scene.remove(g); g.traverse(m => { if (m.isMesh && !m.userData.shared && m.material !== hillMat && m.material !== stormM && m.material !== boltM) m.material.dispose?.(); }); meshes.delete(o); }
     musicTick(t, state === 'play' && objs.some(o => o.k === 'moss' && o.z > -1 && o.z < 85));
     dragonTick(t, dt);
     // camera behind the group
@@ -950,20 +1012,20 @@ function tvMain(){
     // chase camera: close behind so the planes look big, backing off only as far as needed to keep every pilot in view
     const tv = Math.tan(camera.fov*Math.PI/360);
     const need = ps.length ? Math.max(...ps.map(p => Math.max((Math.abs(p.x - ax*.5)*XS + planeOf(p.plane).span*.6)/(tv*camera.aspect*.85), (Math.abs(p.y - ay*.5)*YS + planeOf(p.plane).span*.35)/(tv*.85)))) : 0;
-    camD += (clamp(need, 15, 42) - camD)*Math.min(1, dt*1.5);
+    camD += (clamp(need, Math.max(15, ...ps.map(p => planeOf(p.plane).cam || 15)), 42) - camD)*Math.min(1, dt*1.5); // a dragon's long tail needs the camera a bit further back
     const want = W3(ax*.5, ay*.5 + .3*camD/15, rigZ + camD);
     if (!camPos) camPos = want.clone(); camPos.x += (want.x - camPos.x)*Math.min(1, dt*3); camPos.y += (want.y - camPos.y)*Math.min(1, dt*3); camPos.z = want.z;
     camera.position.copy(camPos); if (shake) camera.position.add(vtmp.set((Math.random() - .5)*shake*1.5, (Math.random() - .5)*shake*1.5, 0));
     look.copy(W3(ax*.45, ay*.35, rigZ - 70)); camera.lookAt(look);
     const avgVx = ps.length ? ps.reduce((a, p) => a + p.vx, 0)/ps.length : 0; camera.rotateZ(clamp(-avgVx*.05, -.12, .12));
     // world housekeeping
-    const anchor = W3(0, 0, rigZ); sunL.position.copy(anchor).addScaledVector(sunDir, 700); sunL.target.position.copy(anchor);
+    const anchor = W3(0, 0, rigZ), sa = W3(0, 0, rigZ - 110); sunL.position.copy(sa).addScaledVector(sunDir, 700); sunL.target.position.copy(sa);
+    GFX.shared.uTime.value = t; GFX.shared.uAnchor.value.copy(sa);
     water.position.x = anchor.x; water.position.z = anchor.z;
-    const wn = water.material.normalMap; if (wn) wn.offset.set(anchor.x/60 + t*.012, -anchor.z/60 + t*.02); // ripples stay put on the water and drift with the wind
     if (mountains) mountains.position.set(anchor.x, 0, anchor.z);
-    for (const ch of chunks) if (ch.z0 - CD > rigZ + 400) { const minZ = Math.min(...chunks.map(c => c.z0)); buildChunk(ch, minZ - CD); }
-    for (const c of skyClouds) if (c.position.z > rigZ + 500) { c.position.z -= 7000; c.position.x = pathX(c.position.z) + (Math.random() - .5)*4000; }
-    renderer.render(scene, camera);
+    if (!building) for (const ch of chunks) if (ch.z0 - CD > rigZ + 400) { building = startChunk(ch, Math.min(...chunks.map(c => c.z0)) - CD); break; }
+    if (building) { const t0 = performance.now(); while (performance.now() - t0 < 2) if (building.next().done) { building = null; break; } }
+    pipe.render(); autoQuality((t - (draw.pt ?? t))*1000); draw.pt = t;
     // 2D overlay: name tags and score pop-ups
     cx.clearRect(0, 0, W, H);
     cx.textAlign = 'center';
@@ -971,8 +1033,9 @@ function tvMain(){
     for (const q of pops) { const P = proj(q.x, q.y, 0); if (P.behind) continue; cx.globalAlpha = Math.min(1, q.t*2); cx.font = `800 ${Math.round(H*.05)}px "Baloo 2",sans-serif`; cx.lineWidth = 6; cx.strokeStyle = 'rgba(10,16,40,.7)'; cx.strokeText(q.txt, P.X, P.Y); cx.fillStyle = q.color; cx.fillText(q.txt, P.X, P.Y); cx.globalAlpha = 1; }
   }
 
+  new ResizeObserver(size3d).observe(document.body); setLevel(gfx.pick === 'auto' ? 2 : clamp(+gfx.pick || 0, 0, 3)); gfx.hold = 8;   // let everything load before judging speed
   renderLobby(); startPeer(); requestAnimationFrame(frame);
-  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, dragon, three: { scene, renderer, sunDir, THREE, height, pathX } };
+  window.__game = { players, addPlayer, get state(){ return state; }, startRound, objs: () => objs, dragon, gfx, setLevel, three: { scene, renderer, camera, pipe, sunDir, THREE, height, pathX } };
 }
 
 /* ================= PHONE CONTROLLER ================= */
