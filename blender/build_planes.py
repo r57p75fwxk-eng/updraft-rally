@@ -171,7 +171,7 @@ def surface(B, root, span_dir, half_span, chords, sweep, mat_fn, t=.12, camber=.
             rings.append([cen + (p - cen) * V((1, 1, 1)) * 1 + span_dir * (out * c) - (p - cen).project(thick) * (1 - sh) - (p - cen).project(chord_dir) * (.06 * (k + 1)) for p in last])
     return B.loft(rings, mat_fn, cap0=cap_root, cap1=True)
 
-def superellipse_body(B, keys, mat_fn, seg=32, steps=4, cx=0.0):
+def superellipse_body(B, keys, mat_fn, seg=32, steps=4, cx=0.0, zcuts=(), ycuts=()):
     """keys: (y, centre_z, half_width, top, bottom, exponent). Catmull-Rom smoothed between keys."""
     def cr(p0, p1, p2, p3, t):
         return tuple(.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t ** 3)
@@ -191,7 +191,15 @@ def superellipse_body(B, keys, mat_fn, seg=32, steps=4, cx=0.0):
             z = cz + (top if sa > 0 else bot) * math.copysign(abs(sa) ** (2 / e), sa)
             ring.append(V((x, y, z)))
         rings.append(ring)
-    return B.loft(rings, mat_fn)
+    had = set(B.bm.faces); out = B.loft(rings, mat_fn)
+    # cut the skin exactly along paint and window edges (heights zcuts, stations ycuts), so stripes are straight instead of stepped
+    for co, no in [(V((0, 0, h)), V((0, 0, 1))) for h in zcuts] + [(V((0, h, 0)), V((0, 1, 0))) for h in ycuts]:
+        fs = [f for f in B.bm.faces if f not in had]; es = list({e for f in fs for e in f.edges}); vs = list({v for f in fs for v in f.verts})
+        bmesh.ops.bisect_plane(B.bm, geom=vs + es + fs, plane_co=co, plane_no=no, dist=1e-5)
+    if zcuts or ycuts:
+        for f in B.bm.faces:
+            if f not in had: f.material_index = B.mi(mat_fn(0, 0, f.calc_center_median())); f.smooth = True
+    return out
 
 def wheel(B, c, r, w, axle=V((1, 0, 0)), hub='Metal'):
     prof = [(r * .55, -w / 2), (r * .85, -w / 2), (r, -w * .3), (r, w * .3), (r * .85, w / 2), (r * .55, w / 2)]
@@ -292,14 +300,81 @@ def bake_ao(obs, dist=1.2, samples=64):
             a = d.color[0]; v = .35 + .65 * a
             d.color = (v, v, v, 1)
 
+# ---------------------------------------------------------------- skin detail: panel joints, rivet rows, worn paint, polished sheets
+#            panel size (share of span), rivets, joint depth, sheet-to-sheet difference, grime
+SKIN = {'trainer': (.075, 1, .8, .035, .8), 'biplane': (.045, 0, .9, .03, 1), 'seaplane': (.06, 1, 1, .04, 1), 'helicopter': (.20, 1, .8, .03, .8), 'jetliner': (.045, 1, .8, .03, .6),
+        'f16': (.10, 1, 1, .06, 1.1), 'f20': (.10, 1, 1, .06, 1.1), 'f117': (.13, 0, .8, .05, .7), 'v22': (.055, 1, 1, .06, 1.2), 'b29': (.030, 1, .8, .075, .8), 'b2': (.09, 0, .7, .045, .8)}
+def skin(obs, pid, size=1024):
+    """Unwrap the airframe, then draw its sheet-metal: Blender bakes where every texel sits on the aircraft (position, direction, material);
+    numpy lays out sheets between frames and stringers, with joints, rivet rows either side of each joint, slipstream grime and
+    small sheet-to-sheet colour and polish differences. Saves <id>-skin.webp (R = colour multiplier, G = roughness multiplier / 2) and <id>-normal.webp."""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage as nd
+    obs = [o for o in obs if len(o.data.polygons)]
+    if pid not in ('trainer', 'biplane', 'helicopter'): size = 2048
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs: o.data.uv_layers.new(name='UV'); o.select_set(True)
+    bpy.context.view_layer.objects.active = obs[0]; bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.smart_project(angle_limit=math.radians(55), island_margin=.002, area_weight=.3); bpy.ops.object.mode_set(mode='OBJECT')
+    names = sorted({m.name for o in obs for m in o.data.materials}); keep = {o: list(o.data.materials) for o in obs}
+    for o in obs:
+        at = o.data.attributes.new('mid', 'FLOAT', 'FACE'); at.data.foreach_set('value', [float(names.index(o.data.materials[p.material_index].name)) for p in o.data.polygons])
+    tm = bpy.data.materials.new('Probe'); tm.use_nodes = True; nt = tm.node_tree; em = nt.nodes.new('ShaderNodeEmission'); nt.links.new(em.outputs[0], nt.nodes['Material Output'].inputs[0])
+    geo = nt.nodes.new('ShaderNodeNewGeometry'); att = nt.nodes.new('ShaderNodeAttribute'); att.attribute_name = 'mid'; ti = nt.nodes.new('ShaderNodeTexImage')
+    for o in obs:
+        for i in range(len(o.data.materials)): o.data.materials[i] = tm
+    sc = bpy.context.scene; sc.cycles.samples = 1; got = []
+    for sock in (geo.outputs['Position'], geo.outputs['True Normal'], att.outputs['Fac']):
+        im = bpy.data.images.new('probe', size, size, alpha=True, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(np.full(size * size * 4, -999, np.float32)); ti.image = im; nt.nodes.active = ti
+        nt.links.new(sock, em.inputs[0]); bpy.ops.object.bake(type='EMIT', margin=0, use_clear=False)
+        a = np.empty(size * size * 4, np.float32); im.pixels.foreach_get(a); got.append(a.reshape(size, size, 4)[..., :3])
+    for o in obs:
+        for i, m in enumerate(keep[o]): o.data.materials[i] = m
+        o.data.attributes.remove(o.data.attributes['mid'])
+    P, N, M = got[0], got[1], got[2][..., 0]; ok = P[..., 0] > -900
+    ij = nd.distance_transform_edt(~ok, return_distances=False, return_indices=True); P, N, M = P[ij[0], ij[1]], N[ij[0], ij[1]], M[ij[0], ij[1]].round().astype(int)
+    span = max(np.ptp(P[ok][:, 0]), .1); k, riv, deep, diff, dirt = SKIN[pid]; S = span * k
+    dpx = np.linalg.norm(np.diff(P, axis=1), axis=2)[ok[:, 1:] & ok[:, :-1]]; tx = float(np.median(dpx)); wl = max(tx * .8, span * .0004)     # metres per texel; half-width of a joint
+    H = lambda a, b=0, c=0: np.modf(np.abs(np.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453))[0]
+    def planes(v, sp, sd):      # joints at uneven spacing: distance to the nearest one and which bay we are in
+        q = v / sp; b = np.floor(q); lo = b + .28 * (H(b, sd) - .5); hi = b + 1 + .28 * (H(b + 1, sd) - .5); b2 = np.where(q < lo, b - 1, np.where(q > hi, b + 1, b))
+        lo = b2 + .28 * (H(b2, sd) - .5); hi = b2 + 1 + .28 * (H(b2 + 1, sd) - .5); return np.minimum(q - lo, hi - q) * sp, b2
+    ax, ay, az = (np.abs(N[..., i]) for i in range(3)); x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]        # |x|: both sides of the aircraft match
+    dy, by = planes(y, S * 1.25, 1); dx, bx = planes(x, S * (.55 if pid == 'biplane' else 1), 2); dz, bz = planes(z + S * .37, S * .8, 3)
+    far = np.full_like(x, 9.); flat = az > .72; side = ax > .72
+    dl = np.where(flat, dx, np.where(side, dz, np.minimum(dx, dz))); bl = np.where(flat, bx, np.where(side, bz + 40, bx * 7 + bz + 90))
+    on = H(by, bl, 5) > (.0 if pid == 'biplane' else .18)
+    dl = np.where(on, dl, far); dc = np.where((ay > .8) | ((pid == 'biplane') & flat), far, dy); d = np.minimum(dl, dc); cell = by * 13 + bl * 5
+    line = np.clip(1.6 - d / wl, 0, 1)
+    h = -line * deep
+    if pid == 'biplane': h = np.where(flat, np.exp(-(dl / (wl * 5)) ** 2) * 1.6, h * .4); line = line * .5          # fabric pulled over ribs
+    if riv:                    # rivet rows beside the joints, evenly pitched
+        pitch, rr = max(tx * 5, span * .0032), max(tx * 1.05, span * .0006)
+        for dist, along in ((dc, np.where(flat, x, np.where(side, z, x + z))), (dl, y)):
+            u = (np.modf(np.abs(along / pitch))[0] - .5) * pitch; r = np.hypot(u, dist - wl * 3.4); h += .55 * np.clip(1.4 - r / rr, 0, 1)
+    rng = np.random.default_rng(3); g3 = [nd.zoom(rng.random((24, 24, 24)), 1) for _ in range(2)]
+    def noise(px, py, pz, g): c = np.stack([np.mod(v, 23) for v in (px, py, pz)]); return nd.map_coordinates(g, c, order=1, mode='wrap')
+    s = 9 / span; streak = noise(P[..., 0] * s * 9, y * s * 1.1, z * s * 9, g3[0]) * .6 + noise(P[..., 0] * s * 24, y * s * 2.5, z * s * 24, g3[1]) * .4; blot = noise(P[..., 0] * s * 2, y * s * 2, z * s * 2, g3[1])
+    near = np.exp(-d / (S * .06)); shade = 1 - .34 * line - dirt * (.10 * near * streak + .13 * np.clip(streak - .45, 0, 1) + .05 * blot) + diff * (H(cell, 3) - .5)
+    bare = np.isin(M, [names.index(n) for n in names if n in ('Bare', 'Metal')]); rough = 1 + .5 * dirt * (streak - .5) + .35 * near * dirt + np.where(bare, .6 * (H(cell, 8) - .4), .15 * (H(cell, 8) - .5))
+    off = np.isin(M, [names.index(n) for n in names if n in ('Glass', 'Tire', 'Skin', 'Suit', 'Helmet', 'NavRed', 'NavGreen', 'Disc')]); shade = np.where(off, 1, shade); rough = np.where(off, 1, rough); h = np.where(off, 0, h)
+    if bare.any() and pid == 'b29': h = h + np.where(bare, .35 * noise(P[..., 0] * s * 14, y * s * 14, z * s * 14, g3[0]), 0)      # thin sheet never lies quite flat (oil canning)
+    gy, gx = np.gradient(nd.gaussian_filter(h, .55)); seam = nd.binary_erosion(ok, iterations=2); gx, gy = gx * seam, gy * seam
+    n = np.stack([-gx * 1.1, -gy * 1.1, np.ones_like(gx)], -1); n /= np.linalg.norm(n, axis=2, keepdims=True)       # rows run bottom-up here, like UVs
+    fl = lambda a: Image.fromarray((np.clip(a, 0, 1)[::-1] * 255 + .5).astype(np.uint8))
+    fl(np.stack([shade * .92, rough * .5, np.zeros_like(shade)], -1)).save(os.path.join(OUT, pid + '-skin.webp'), quality=82, method=6); fl(n * .5 + .5).save(os.path.join(OUT, pid + '-normal.webp'), quality=84, method=6)
+    print(f'{pid}: {tx * 1000:.0f} mm per texel, unwrap uses {ok.mean() * 100:.0f}% of the sheet,', [os.path.getsize(os.path.join(OUT, pid + e)) // 1024 for e in ('-skin.webp', '-normal.webp')], 'KB')
+
 def finish(root_name, parts, fname):
     root = bpy.data.objects.new(root_name, None); bpy.context.collection.objects.link(root)
     for p in parts: p.parent = root
     bake_ao([o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.name.startswith('Spin')])
     os.makedirs(OUT, exist_ok=True)
+    skin([o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.name.startswith('Spin')], fname[:-4])
     path = os.path.join(OUT, fname)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_apply=True,
-                              export_texcoords=False, export_normals=True, export_animations=False,
+                              export_texcoords=True, export_normals=True, export_animations=False,
                               export_vertex_color='ACTIVE', export_all_vertex_colors=False,
                               export_materials='EXPORT', export_extras=False, use_selection=False)
     tris = sum(len(o.data.polygons) for o in bpy.context.scene.objects if o.type == 'MESH')
@@ -315,7 +390,7 @@ def build_trainer():
         if c.y > 2.6: return 'Trim'                         # cowling
         if abs(c.z - .02) < .09 and c.y < 2.6: return 'Trim'  # cheat line
         return 'Paint'
-    superellipse_body(B, keys, fus_m)
+    superellipse_body(B, keys, fus_m, zcuts=(-.07, .11), ycuts=(2.6,))
     # canopy bubble
     can = []
     for k in range(9):
@@ -399,7 +474,7 @@ def build_jetliner():
     def fus_m(i, j, c):
         if c.z < -.6 and c.z > -1.05 and -8.5 < c.y < 16: return 'Trim'  # belly cheat line
         return 'Paint'
-    superellipse_body(B, keys, fus_m, seg=40, steps=3)
+    superellipse_body(B, keys, fus_m, seg=40, steps=3, zcuts=(-.6, -1.05))
     # cockpit windows and cabin window row (thin dark tiles on the skin)
     for sx in (-1, 1):
         for k in range(4):
@@ -445,7 +520,7 @@ def build_seaplane():
         if -.5 < c.y < 2.0 and c.z > .82 and abs(c.x) > .45: return 'Glass'        # cabin side windows
         if abs(c.z - .3) < .09 and c.y < 3.15: return 'Trim'                        # cheat line
         return 'Paint'
-    superellipse_body(B, keys, fus_m, seg=36)
+    superellipse_body(B, keys, fus_m, seg=36, zcuts=(.21, .39, .82, .95), ycuts=(3.15, 2.55, 2.0, -.5))
     pilot(B, V((-.27, .95, .35)), 1.0); pilot(B, V((.27, .95, .35)), 1.0)
     for sx in (-1, 1):   # exhaust stacks
         strut(B, V((sx * .5, 3.0, .05)), V((sx * .62, 2.75, -.2)), .05, 'Metal')
@@ -666,7 +741,7 @@ def build_f20():
     reset(); B = Builder()
     keys = [(7.3, .0, .04, .02, .02, 2), (6.6, .02, .34, .17, .17, 2), (5.4, .05, .5, .32, .28, 2.2), (4.1, .1, .52, .46, .42, 2.3), (2.8, .1, .55, .52, .5, 2.4),
             (1.0, .1, .56, .52, .55, 2.5), (-1.5, .12, .6, .55, .55, 2.5), (-4.0, .15, .6, .52, .5, 2.4), (-6.0, .2, .5, .48, .45, 2.2), (-6.9, .2, .45, .44, .42, 2)]
-    superellipse_body(B, keys, lambda i, j, c: 'Trim' if abs(c.z - (-.12)) < .07 and c.y < 5.6 else 'Paint', seg=36)
+    superellipse_body(B, keys, lambda i, j, c: 'Trim' if abs(c.z - (-.12)) < .07 and c.y < 5.6 else 'Paint', seg=36, zcuts=(-.05, -.19), ycuts=(5.6,))
     can = []
     for k in range(9):
         t = k / 8; y = 4.8 - 3.0 * t
@@ -698,7 +773,7 @@ def build_v22():
         if 6.0 < c.y < 8.0 and c.z > -.1: return 'Glass'
         if abs(c.z - (-.35)) < .09 and c.y < 6: return 'Trim'
         return 'Navy'
-    superellipse_body(B, keys, fus_m, seg=36)
+    superellipse_body(B, keys, fus_m, seg=36, zcuts=(-.44, -.26, -.1), ycuts=(6.0, 8.0))
     pilot(B, V((-.45, 6.6, -.55)), 1.0); pilot(B, V((.45, 6.6, -.55)), 1.0)
     strut(B, V((.45, 7.6, -.25)), V((.6, 9.8, -.3)), .05, 'Dark')   # refuelling probe
     B.mark()

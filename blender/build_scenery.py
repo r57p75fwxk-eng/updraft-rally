@@ -11,6 +11,9 @@ Builds the Sim Look world pieces from code and saves them in assets/world/:
   sky.jpg         - 360 degree sky panorama (Blender's physical sky, golden-hour sun)
   cloud1-3.png    - fluffy volumetric clouds rendered with Cycles, used as sky sprites
 
+The game now uses only tree, tower, hill and hoop from this script. The sky, clouds, storms, forest and mountains come from
+make_sky.py, render_clouds.cpp, build_forest.py and build_mountains.py.
+
 Colours are painted into vertex colours and multiplied by ambient occlusion baked with Cycles,
 so every model uses one plain material and looks shaded and solid in the game.
 
@@ -343,26 +346,35 @@ def build_clouds(n=3):
 
 # ---------------------------------------------------------------- gold hoop
 def build_hoop():
-    """Gold hoop, radius 1 (the game scales it to the hoop size). Ring faces the flight direction.
-    Keeps real metal materials (the game lights it green or orange when you fly through) with baked AO."""
+    """Gold hoop, radius 1 (the game scales it to the hoop size), faces the flight direction. Built like a real fabricated ring: eight rolled
+    tube segments with bolted flange pairs and weld beads, plus a light strip each side of the inner edge ('Glow') that the game turns green or orange."""
     reset()
-    col('Gold', 0xffc23d, .06, 3, rough=.25); col('Band', 0xd9822a, .05, 3, rough=.35); col('Rivet', 0xfff0b0, .02, 3, rough=.2)
-    for n, m in (('Gold', .85), ('Band', .7), ('Rivet', .9)): bp.MATS[n].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = m
-    bpy.ops.mesh.primitive_torus_add(major_radius=1, minor_radius=.09, major_segments=72, minor_segments=18, rotation=(math.pi / 2, 0, 0))
+    col('Gold', 0xffc65a, .02, 3, rough=.2); col('Flange', 0xe0a040, .02, 3, rough=.3); col('Bolt', 0xc9ced4, .02, 3, rough=.25); col('Glow', 0xffb340, 0, 3, rough=.4)
+    for n, m in (('Gold', 1), ('Flange', 1), ('Bolt', 1), ('Glow', 0)): bp.MATS[n].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = m
+    bpy.ops.mesh.primitive_torus_add(major_radius=1, minor_radius=.09, major_segments=72, minor_segments=12, rotation=(math.pi / 2, 0, 0))
     ring = bpy.context.object; ring.name = 'Ring'; ring.data.materials.append(bp.MATS['Gold'])
     for poly in ring.data.polygons: poly.use_smooth = True
     B = Builder()
-    for k in range(16):   # raised bands around the tube, every other one with rivets
-        a = 2 * math.pi * k / 16; c = V((math.cos(a), 0, math.sin(a))); tng = V((-math.sin(a), 0, math.cos(a)))
-        B.lathe([(.094, -.035), (.108, -.025), (.11, 0), (.108, .025), (.094, .035)], c, tng, const('Band'), seg=18)
-        if k % 2 == 0:
-            for j in range(6):
-                b = 2 * math.pi * j / 6; out = c * math.cos(b) + V((0, 1, 0)) * math.sin(b)
-                B.lathe([(.001, -.008), (.012, 0), (.001, .008)], c + out * .112, out, const('Rivet'), seg=6)
-    bands = B.to_object('Bands', sharp=.9)
-    for n in ('Gold', 'Band', 'Rivet'): PAL[n] = ((1, 1, 1), PAL[n][1] * .5, PAL[n][2])   # vertex colour = shading only; the metal keeps its colour
-    paint(ring, 1); paint(bands, 2); bake([ring, bands], dist=.12, floor=.55, samples=32, keep_mats=True)
-    export('hoop.glb', [ring, bands])
+    for k in range(8):
+        a = 2 * math.pi * (k + .5) / 8; c = V((math.cos(a), 0, math.sin(a))); tng = V((-math.sin(a), 0, math.cos(a)))
+        for s in (-1, 1):       # flange discs with a small gap between them, and the weld bead where each meets the tube
+            B.lathe([(.088, s * .005), (.131, s * .005), (.136, s * .009), (.136, s * .023), (.131, s * .027), (.102, s * .028), (.097, s * .036), (.089, s * .040)][::s], c, tng, const("Flange"), seg=16, cap0=False, cap1=False)
+        for q in range(6):      # through-bolts with hex heads and nuts
+            b = 2 * math.pi * q / 6; out = c * math.cos(b) + V((0, 1, 0)) * math.sin(b)
+            B.lathe([(.0115, -.040), (.0115, -.027), (.005, -.026), (.005, .026), (.0115, .027), (.0115, .040)], c + out * .117, tng, const('Bolt'), seg=6)
+    bands = B.to_object('Bands', sharp=.5)
+    L = Builder()
+    for y in (-.045, .045):     # light strips on the inner edge, one facing each way
+        rings = []
+        for q in range(72):
+            a = 2 * math.pi * q / 72; d = V((math.cos(a), 0, math.sin(a))); f = V((0, 1, 0)) * (1 if y > 0 else -1)
+            rings.append([d * r + V((0, yy, 0)) for r, yy in ((.930, y), (.914, y), (.906, y + f.y * .022), (.922, y + f.y * .030))])
+        L.loft(rings + [rings[0]], const('Glow'), False, False)
+    glow = L.to_object('Glow', sharp=.8)
+    for n in ('Gold', 'Flange', 'Bolt', 'Glow'): PAL[n] = ((1, 1, 1), 0, PAL[n][2])   # vertex colour = shading only; the metal keeps its colour
+    for k, o in enumerate((ring, bands)): paint(o, k + 1)
+    bake([ring, bands], dist=.10, floor=.45, samples=48, keep_mats=True)
+    export('hoop.glb', [ring, bands, glow])
 
 # ---------------------------------------------------------------- storm cloud
 def build_storm(size=448, samples=40, frames=(False, True)):
